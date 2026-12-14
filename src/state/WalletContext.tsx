@@ -1,0 +1,298 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
+import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import { vault, DEFAULT_SETTINGS, Settings } from '../lib/vault';
+import { hashPin, lockoutMs, verifyPin } from '../lib/pin';
+import { keypairFromSecret, WalletSecret } from '../lib/keys';
+import { NETWORKS, NetworkInfo } from '../lib/networks';
+import { makeConnection } from '../lib/solana';
+import { PinPad } from '../components/PinPad';
+import { colors } from '../components/theme';
+
+type Status = 'loading' | 'empty' | 'locked' | 'ready';
+
+interface WalletCtx {
+  status: Status;
+  publicKey: PublicKey | null;
+  settings: Settings;
+  network: NetworkInfo;
+  rpcUrl: string;
+  connection: Connection;
+  jupiterKey: string | null;
+  refreshTick: number;
+  refresh: () => void;
+  updateSettings: (patch: Partial<Settings>) => Promise<void>;
+  setJupiterKey: (key: string) => Promise<void>;
+  setupWallet: (secret: WalletSecret, pin: string, opts: { biometrics: boolean; backedUp: boolean }) => Promise<void>;
+  checkPin: (pin: string) => Promise<{ ok: boolean; waitMs: number }>;
+  unlock: () => void;
+  lock: () => void;
+  biometricsAvailable: () => Promise<boolean>;
+  promptBiometrics: (reason: string) => Promise<boolean>;
+  /** Asks for the fingerprint or PIN. Resolves true only if the person proved it is them. */
+  confirmIdentity: (reason: string) => Promise<boolean>;
+  /** Asks for fingerprint/PIN, then hands a signer to fn. The key is only in memory for that call. */
+  withSigner: <T>(reason: string, fn: (signer: Keypair) => Promise<T>) => Promise<T | null>;
+  revealSecret: () => Promise<WalletSecret | null>;
+  changePin: (newPin: string) => Promise<void>;
+  wipe: () => Promise<void>;
+}
+
+const Ctx = createContext<WalletCtx | null>(null);
+
+export function useWallet(): WalletCtx {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('useWallet outside WalletProvider');
+  return v;
+}
+
+export function WalletProvider({ children }: { children: React.ReactNode }) {
+  const [status, setStatus] = useState<Status>('loading');
+  const [publicKey, setPublicKey] = useState<PublicKey | null>(null);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [jupiterKey, setJupiterKeyState] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [authReq, setAuthReq] = useState<{ reason: string; resolve: (ok: boolean) => void } | null>(null);
+  const backgroundAt = useRef<number | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  useEffect(() => {
+    (async () => {
+      const [pk, s, jk] = await Promise.all([vault.getPublicKey(), vault.getSettings(), vault.getJupiterKey()]);
+      setSettings(s);
+      setJupiterKeyState(jk);
+      if (pk) {
+        setPublicKey(new PublicKey(pk));
+        setStatus('locked');
+      } else setStatus('empty');
+    })().catch(() => setStatus('empty'));
+  }, []);
+
+  // Auto-lock when the app has been in the background long enough.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') {
+        backgroundAt.current = Date.now();
+        if (settingsRef.current.autoLockMinutes === 0) setStatus((s) => (s === 'ready' ? 'locked' : s));
+      } else if (state === 'active' && backgroundAt.current) {
+        const away = Date.now() - backgroundAt.current;
+        backgroundAt.current = null;
+        if (away >= settingsRef.current.autoLockMinutes * 60_000) setStatus((s) => (s === 'ready' ? 'locked' : s));
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const network = NETWORKS[settings.network];
+  const rpcUrl = settings.customRpc[settings.network] || network.defaultRpc;
+  const connection = useMemo(() => makeConnection(rpcUrl), [rpcUrl]);
+
+  const updateSettings = useCallback(async (patch: Partial<Settings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    setSettings(next);
+    await vault.setSettings(next);
+  }, []);
+
+  const checkPin = useCallback(async (pin: string) => {
+    const record = await vault.getPin();
+    const attempts = await vault.getAttempts();
+    const wait = lockoutMs(attempts.count) - (Date.now() - attempts.last);
+    if (wait > 0) return { ok: false, waitMs: wait };
+    if (!record) return { ok: false, waitMs: 0 };
+    const ok = await verifyPin(pin, record);
+    if (ok) {
+      await vault.setAttempts({ count: 0, last: 0 });
+      return { ok: true, waitMs: 0 };
+    }
+    const next = { count: attempts.count + 1, last: Date.now() };
+    await vault.setAttempts(next);
+    return { ok: false, waitMs: lockoutMs(next.count) };
+  }, []);
+
+  const biometricsAvailable = useCallback(async () => {
+    try {
+      return (await LocalAuthentication.hasHardwareAsync()) && (await LocalAuthentication.isEnrolledAsync());
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const promptBiometrics = useCallback(async (reason: string) => {
+    try {
+      const r = await LocalAuthentication.authenticateAsync({ promptMessage: reason, cancelLabel: 'Use PIN', disableDeviceFallback: true });
+      return r.success;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const confirmIdentity = useCallback(
+    (reason: string) =>
+      new Promise<boolean>((resolve) => {
+        setAuthReq({ reason, resolve });
+      }),
+    [],
+  );
+
+  const withSigner = useCallback(
+    async <T,>(reason: string, fn: (signer: Keypair) => Promise<T>): Promise<T | null> => {
+      if (!(await confirmIdentity(reason))) return null;
+      const secret = await vault.loadSecret();
+      if (!secret) throw new Error('No wallet key found on this phone.');
+      const signer = keypairFromSecret(secret);
+      if (publicKey && !signer.publicKey.equals(publicKey)) throw new Error('Stored key does not match this wallet. Stopped.');
+      // The key lives only in this call's memory; it is never stored or sent anywhere.
+      return fn(signer);
+    },
+    [confirmIdentity, publicKey],
+  );
+
+  const revealSecret = useCallback(async () => {
+    if (!(await confirmIdentity('Show your recovery phrase'))) return null;
+    return vault.loadSecret();
+  }, [confirmIdentity]);
+
+  const setupWallet = useCallback(
+    async (secret: WalletSecret, pin: string, opts: { biometrics: boolean; backedUp: boolean }) => {
+      const pk = keypairFromSecret(secret).publicKey;
+      await vault.saveWallet(secret, pk.toBase58());
+      await vault.setPin(await hashPin(pin));
+      await vault.setAttempts({ count: 0, last: 0 });
+      await updateSettings({ biometrics: opts.biometrics, backedUp: opts.backedUp });
+      setPublicKey(pk);
+      setStatus('ready');
+    },
+    [updateSettings],
+  );
+
+  const changePin = useCallback(async (newPin: string) => {
+    await vault.setPin(await hashPin(newPin));
+  }, []);
+
+  const wipe = useCallback(async () => {
+    await vault.wipe();
+    setPublicKey(null);
+    setSettings(DEFAULT_SETTINGS);
+    setJupiterKeyState(null);
+    setStatus('empty');
+  }, []);
+
+  const setJupiterKey = useCallback(async (key: string) => {
+    await vault.setJupiterKey(key);
+    setJupiterKeyState(key.trim() || null);
+  }, []);
+
+  const value: WalletCtx = {
+    status,
+    publicKey,
+    settings,
+    network,
+    rpcUrl,
+    connection,
+    jupiterKey,
+    refreshTick,
+    refresh: () => setRefreshTick((t) => t + 1),
+    updateSettings,
+    setJupiterKey,
+    setupWallet,
+    checkPin,
+    unlock: () => setStatus('ready'),
+    lock: () => setStatus((s) => (s === 'ready' ? 'locked' : s)),
+    biometricsAvailable,
+    promptBiometrics,
+    confirmIdentity,
+    withSigner,
+    revealSecret,
+    changePin,
+    wipe,
+  };
+
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      <AuthModal
+        request={authReq}
+        biometrics={settings.biometrics}
+        checkPin={checkPin}
+        promptBiometrics={promptBiometrics}
+        onDone={(ok) => {
+          authReq?.resolve(ok);
+          setAuthReq(null);
+        }}
+      />
+    </Ctx.Provider>
+  );
+}
+
+function formatWait(ms: number): string {
+  const s = Math.ceil(ms / 1000);
+  return s >= 60 ? `${Math.ceil(s / 60)} min` : `${s} s`;
+}
+
+export function usePinEntry(checkPin: WalletCtx['checkPin'], onOk: () => void) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+  const submit = async (pin: string) => {
+    setBusy(true);
+    const r = await checkPin(pin);
+    setBusy(false);
+    if (r.ok) {
+      setError(null);
+      onOk();
+    } else {
+      setError(r.waitMs > 0 ? `Too many wrong tries. Wait ${formatWait(r.waitMs)}.` : 'Wrong PIN.');
+      setResetKey((k) => k + 1);
+    }
+  };
+  return { error, busy, resetKey, submit };
+}
+
+function AuthModal({
+  request,
+  biometrics,
+  checkPin,
+  promptBiometrics,
+  onDone,
+}: {
+  request: { reason: string } | null;
+  biometrics: boolean;
+  checkPin: WalletCtx['checkPin'];
+  promptBiometrics: WalletCtx['promptBiometrics'];
+  onDone: (ok: boolean) => void;
+}) {
+  const pin = usePinEntry(checkPin, () => onDone(true));
+  const tryBio = useCallback(async () => {
+    if (request && (await promptBiometrics(request.reason))) onDone(true);
+  }, [request, promptBiometrics, onDone]);
+
+  useEffect(() => {
+    if (request && biometrics) tryBio();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request]);
+
+  return (
+    <Modal visible={!!request} animationType="slide" onRequestClose={() => onDone(false)}>
+      <View style={st.modal}>
+        <PinPad
+          title="Confirm it's you"
+          subtitle={request?.reason}
+          error={pin.error}
+          busy={pin.busy}
+          resetKey={pin.resetKey}
+          onComplete={pin.submit}
+          onBiometric={biometrics ? tryBio : undefined}
+        />
+        <Pressable onPress={() => onDone(false)} style={{ padding: 16 }}>
+          <Text style={{ color: colors.muted, fontSize: 16, fontWeight: '600' }}>Cancel</Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
+}
+
+const st = StyleSheet.create({
+  modal: { flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' },
+});

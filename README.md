@@ -1,0 +1,130 @@
+# NovaWallet
+
+A personal, self-custody Solana wallet for Android, built with Expo (React Native + TypeScript).
+Your keys are made and kept on your phone. There is no server: the app talks straight to a Solana RPC node, and to Jupiter for swaps.
+
+## What it does
+
+- **Create or import a wallet**: a new 12 or 24-word recovery phrase (with a 3-word check), or import a phrase or a private key from Phantom, Solflare or the Solana CLI. Uses the same address path as Phantom (`m/44'/501'/0'/0'`), so the same phrase gives the same address.
+- **Lock**: a 6-digit PIN, plus fingerprint or face unlock if your phone has it. Locks itself after a minute in the background (you can change that). Too many wrong PINs locks you out for a while, doubling each time.
+- **Balances**: SOL and every SPL token you hold (classic Token program and Token-2022), with names from on-chain metadata. Add any token by its mint address, like your own $KILE, so it shows even before you hold it.
+- **Receive**: your address as a QR code, with copy and share.
+- **Send**: SOL or any token, by pasting or scanning an address (plain address or a `solana:` Solana Pay link). It opens the receiver's token account if they don't have one, shows the network fee and that extra cost before you confirm, and asks for your PIN or fingerprint to sign.
+- **Swap**: any token for any other through Jupiter, with the expected amount, the minimum you'll get, price impact warnings and slippage you can set. Mainnet only, because that's where Jupiter trades.
+- **Activity**: your recent transactions with links to Solana Explorer.
+- **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Mainnet shows a red "real money" warning everywhere it matters.
+
+## How your keys are kept safe
+
+- The recovery phrase or private key is stored with `expo-secure-store`, which on Android encrypts it with a key held in the Android Keystore. It's set to `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it never leaves the phone in a backup, and `allowBackup` is off.
+- The key is only read from storage at the moment you sign, after your PIN or fingerprint, and isn't kept in memory between signs.
+- The app never logs, uploads or sends the phrase or key anywhere. Only signed transactions leave the phone.
+- Screenshots and screen recording are blocked on the screens that show the phrase.
+- Before signing a swap that Jupiter built, the app checks that your wallet is the one signing it and simulates it, and stops if it would fail.
+- The PIN is stored as a salted PBKDF2-SHA256 hash, never as the PIN itself. Weak PINs like 123456 or 111111 are refused.
+
+**Write your recovery phrase on paper and keep it offline.** If you lose the phone and the phrase, nobody can get the coins back, including you.
+
+## Build the APK
+
+You need Node 20 or newer.
+
+```bash
+npm install
+npm run typecheck
+npm test
+```
+
+### Option 1: EAS Build (easiest, builds in Expo's cloud)
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build -p android --profile preview
+```
+
+It gives you a link to download the APK. The `preview` profile in `eas.json` makes an installable APK.
+
+### Option 2: on your Ubuntu laptop
+
+Needs JDK 17 and the Android SDK (Android Studio installs both; set `ANDROID_HOME`).
+
+```bash
+npx expo prebuild --platform android
+cd android
+./gradlew assembleRelease
+# APK: android/app/build/outputs/apk/release/app-release.apk
+```
+
+That APK is signed with the debug key, which is fine for trying it out. For a wallet you'll keep using, make your own keystore once and keep it safe, because Android only installs an update signed with the same key:
+
+```bash
+keytool -genkeypair -v -keystore novawallet.keystore -alias novawallet -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Then copy it to `android/app/release.keystore`, add these lines to `android/gradle.properties`, and run `node scripts/use-release-signing.js` before `./gradlew assembleRelease`:
+
+```
+NW_STORE_FILE=release.keystore
+NW_STORE_PASSWORD=...
+NW_KEY_ALIAS=novawallet
+NW_KEY_PASSWORD=...
+```
+
+### Option 3: GitHub Actions
+
+`.github/workflows/android-apk.yml` builds the APK on every push to `main`, runs the type check and tests first, and puts `NovaWallet.apk` on a `latest` pre-release. To sign with your own key, add the repository secrets `ANDROID_KEYSTORE_BASE64` (`base64 -w0 novawallet.keystore`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
+### While developing
+
+```bash
+npx expo start            # then press "a", or open it in a development build
+```
+
+Expo Go may not include every native module this app uses, so a development build (`npx expo run:android`) is the reliable way to run it on a phone.
+
+## Try it safely on Devnet first
+
+1. Open the app, create a wallet and set a PIN. It starts on **Devnet**, where coins are free and worthless.
+2. On the Wallet tab, press **Airdrop** to get 1 test SOL. (The public faucet is rate-limited. If it refuses, use https://faucet.solana.com with your address.)
+3. Send some test SOL to a second wallet (or to a second account: import the same phrase with account number 1 under Advanced).
+4. Add the Devnet USDC token (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`, get some from https://faucet.circle.com) and try a token send.
+5. Only switch to Mainnet in Settings once all of that works the way you expect.
+
+## Swaps and the Jupiter API key
+
+Swaps use Jupiter. Without a key the app uses Jupiter's keyless `lite-api.jup.ag` service, which Jupiter says it's phasing out. Get a free API key at https://developers.jup.ag/portal and paste it in **Settings → Jupiter API key**. The app then uses Jupiter's Swap API V2. The key is kept in secure storage too.
+
+## The public RPC
+
+The default RPC URLs are Solana's public ones. They're rate-limited and the Mainnet one is slow for real use. For Mainnet, get a free RPC URL from a provider like Helius, QuickNode or Alchemy and set it in **Settings → Custom RPC**.
+
+## Limits worth knowing
+
+- Tokens that use a Token-2022 transfer hook aren't supported for sending (the send would fail before anything moves).
+- Swaps only on Mainnet.
+- No NFTs, staking or dApp connections (no WalletConnect or Mobile Wallet Adapter yet).
+- One account per wallet in the app. To use another account from the same phrase, import it with a different account number.
+
+## How it's tested
+
+`npm test` runs offline tests with Node's test runner:
+
+- address derivation checked against the `ed25519-hd-key` library and the SLIP-0010 test vector, for 12 and 24 words and several account numbers;
+- phrase and private-key import, including refusing a tampered key;
+- amount parsing and formatting, PIN rules, address and QR parsing;
+- the real send and swap-check code running against [LiteSVM](https://github.com/LiteSVM/litesvm), a local Solana runtime: SOL sends, the rent minimum for new addresses, SPL Token and Token-2022 sends that open the receiver's token account, refusing a token account for a different token, and refusing a swap transaction that isn't yours.
+
+## Project layout
+
+```
+index.ts                 entry: loads polyfills, then expo-router
+src/app/                 screens (expo-router file routes)
+  onboarding/            welcome, create, verify, import, PIN
+  (tabs)/                wallet, activity, settings
+  send, receive, swap, scan, backup, add-token, change-pin
+src/lib/                 keys, amounts, PIN, secure vault, Solana, Jupiter, tokens, networks
+src/state/               wallet context (lock, sign, settings), balances
+src/components/          UI pieces, PIN pad, lock screen, token picker
+tests/                   offline tests
+scripts/                 release signing helper for CI
+```
