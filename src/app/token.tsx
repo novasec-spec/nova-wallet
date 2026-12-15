@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Linking, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, LayoutAnimation, Linking, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -7,6 +7,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { Body, Button, Card, Chip, KeyValue, Label, Screen, TokenAvatar } from '../components/ui';
 import { GlassOrb, GlassPill, LiquidCard } from '../components/glass';
 import { ChartMode, PriceChart } from '../components/PriceChart';
+import { LivePrice } from '../components/LivePrice';
+import { useLiveTrades } from '../state/useLiveTrades';
+import { applyTick, bucketSeconds, mergeTrades } from '../lib/live';
 import { colors } from '../components/theme';
 import { useWallet } from '../state/WalletContext';
 import { useBalances } from '../state/useBalances';
@@ -29,6 +32,7 @@ import {
   formatCompact,
   formatCompactUsd,
   formatPrice,
+  RANGE_QUERY,
   rangeChange,
   TokenStats,
 } from '../lib/market';
@@ -63,7 +67,7 @@ function Check({ ok, label, detail }: { ok: boolean | null; label: string; detai
 export default function TokenDetail() {
   const { mint = NATIVE_SOL } = useLocalSearchParams<{ mint?: string }>();
   const navigation = useNavigation();
-  const { network, settings, updateSettings, publicKey, jupiterKey } = useWallet();
+  const { network, settings, updateSettings, publicKey, jupiterKey, connection } = useWallet();
   const { rows } = useBalances();
   const [stats, setStats] = useState<TokenStats | null>(null);
   const [statsLoaded, setStatsLoaded] = useState(false);
@@ -77,6 +81,17 @@ export default function TokenDetail() {
   const [trades, setTrades] = useState<Trade[] | null>(null);
   const [now, setNow] = useState(Date.now());
   const pool = useRef<string | null>(null);
+  // The freshest price we know: from a trade seen on-chain a moment ago, or DexScreener.
+  const [tick, setTick] = useState<{ price: number; at: number; fromTrade: boolean } | null>(null);
+  const [poolAddr, setPoolAddr] = useState<string | null>(null);
+  const arrived = useRef(new Map<string, number>()); // when each streamed trade reached the phone
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
   const mode: ChartMode = settings.chartMode ?? 'line';
   const hidden = settings.hideBalances;
   const live = network.isMainnet;
@@ -107,7 +122,12 @@ export default function TokenDetail() {
     async (force = false) => {
       if (!live) return;
       const d = await fetchDexPair(mint, force);
-      if (d) pool.current = d.pairAddress;
+      if (d) {
+        pool.current = d.pairAddress;
+        setPoolAddr(d.pairAddress);
+        // A trade seen on-chain is fresher than DexScreener, so it wins for a few seconds.
+        if (d.priceUsd != null) setTick((t) => (t?.fromTrade && Date.now() - t.at < 5000 ? t : { price: d.priceUsd!, at: Date.now(), fromTrade: false }));
+      }
       setDex(d);
     },
     [mint, live],
@@ -115,7 +135,8 @@ export default function TokenDetail() {
   const loadTrades = useCallback(
     async (force = false) => {
       if (!live) return;
-      setTrades(await fetchTrades(mint, force, pool.current));
+      const fetched = await fetchTrades(mint, force, pool.current);
+      setTrades((cur) => mergeTrades(cur ?? [], fetched));
       setNow(Date.now());
     },
     [mint, live],
@@ -141,9 +162,9 @@ export default function TokenDetail() {
       loadStats();
       const a = setInterval(() => loadStats(true), 15_000);
       const b = setInterval(() => loadChart(true), 30_000);
-      const c = setInterval(() => loadDex(true), 10_000);
+      const c = setInterval(() => loadDex(true), 2_000);
       const d = setInterval(() => loadTrades(true), 15_000);
-      const e = setInterval(() => setNow(Date.now()), 5_000);
+      const e = setInterval(() => setNow(Date.now()), 1_000);
       return () => {
         clearInterval(a);
         clearInterval(b);
@@ -179,6 +200,39 @@ export default function TokenDetail() {
     });
   }, [navigation, row?.symbol, stats?.symbol, watched, live, settings.watchlist, mint, updateSettings]);
 
+  // Every buy and sell on the token's pool, the moment Solana confirms it.
+  const quoteUsd = dex?.priceUsd != null && dex.priceInOther ? dex.priceUsd / dex.priceInOther : null;
+  const { streaming } = useLiveTrades({
+    connection,
+    enabled: live && focused,
+    mint,
+    pool: poolAddr,
+    quoteMint: dex?.otherMint,
+    quoteUsd,
+    marketPrice: dex?.priceUsd ?? stats?.price ?? null,
+    onTrade: (t) => {
+      arrived.current.set(t.tx, Date.now());
+      LayoutAnimation.configureNext(LayoutAnimation.create(220, 'easeInEaseOut', 'opacity'));
+      setTrades((cur) => mergeTrades(cur ?? [], [t]));
+      if (t.priceUsd != null) setTick({ price: t.priceUsd, at: Date.now(), fromTrade: true });
+    },
+  });
+  // The chart moves every second with the latest price, filling the current candle as it goes.
+  const tickRef = useRef(tick);
+  tickRef.current = tick;
+  const scrubbing = useRef(false);
+  scrubbing.current = scrub != null;
+  useEffect(() => {
+    if (!live || !focused) return;
+    const q = RANGE_QUERY[range];
+    const bucket = bucketSeconds(q.timeframe, q.aggregate);
+    const id = setInterval(() => {
+      const t = tickRef.current;
+      if (t && !scrubbing.current) setPoints((p) => applyTick(p, t.price, Math.floor(Date.now() / 1000), bucket));
+    }, 1_000);
+    return () => clearInterval(id);
+  }, [live, focused, range]);
+
   const change = useMemo(() => rangeChange(points), [points]);
 
   if (!row && !stats && !dex) {
@@ -198,7 +252,7 @@ export default function TokenDetail() {
   const name = row?.name ?? stats?.name ?? 'Token';
   const icon = row?.icon ?? stats?.icon;
   const amount = row?.amount ?? 0n;
-  const livePrice = dex?.priceUsd ?? stats?.price ?? price?.usd ?? null;
+  const livePrice = tick?.price ?? dex?.priceUsd ?? stats?.price ?? price?.usd ?? null;
   const value = row ? usdValue(row.amount, row.decimals, livePrice != null ? { usd: livePrice, change24h: null } : undefined) : null;
   const shownPrice = scrub ? scrub.price : livePrice;
   const shownChange = scrub && points.length ? ((scrub.price - points[0].price) / points[0].price) * 100 : change ?? price?.change24h ?? null;
@@ -264,7 +318,7 @@ export default function TokenDetail() {
 
         {live && (
           <>
-            <Text style={{ color: '#fff', fontSize: 36, fontWeight: '800', marginTop: 14, letterSpacing: -0.5 }}>{formatPrice(shownPrice)}</Text>
+            <LivePrice value={shownPrice} format={formatPrice} style={{ color: '#fff', fontSize: 36, fontWeight: '800', marginTop: 14, letterSpacing: -0.5 }} />
             <Text style={{ color: up ? '#B8FFE6' : '#FFC2CB', fontWeight: '700', fontSize: 14 }}>
               {shownChange != null ? `${formatChange(shownChange)} ` : ''}
               <Text style={{ color: 'rgba(255,255,255,0.75)', fontWeight: '600' }}>{scrub ? timeLabel(scrub.t, range) : RANGE_LABEL[range]}</Text>
@@ -301,7 +355,9 @@ export default function TokenDetail() {
             <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>
               {scrub?.open != null && mode === 'candles'
                 ? `O ${formatPrice(scrub.open)}  H ${formatPrice(scrub.high)}  L ${formatPrice(scrub.low)}  C ${formatPrice(scrub.price)}`
-                : 'Updates by itself'}
+                : streaming
+                  ? 'Live from Solana, every second'
+                  : 'Updates every second'}
             </Text>
             <View style={{ flexDirection: 'row', gap: 6 }}>
               {(['line', 'candles'] as ChartMode[]).map((m) => (
@@ -330,7 +386,7 @@ export default function TokenDetail() {
                 <ActivityIndicator color={colors.primary} />
               </View>
             ) : points.length > 1 ? (
-              <PriceChart points={points} color={lineColor} onScrub={setScrub} mode={mode} />
+              <PriceChart points={points} color={lineColor} onScrub={setScrub} mode={mode} live />
             ) : (
               <View style={{ height: 120, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                 <Ionicons name="analytics-outline" size={28} color={colors.muted} />
@@ -412,19 +468,27 @@ export default function TokenDetail() {
         <Card>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Label>Recent trades</Label>
-            <Text style={{ color: colors.muted, fontSize: 11 }}>Updates every 15s</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: streaming ? colors.accent : colors.muted }} />
+              <Text style={{ color: colors.muted, fontSize: 11 }}>{streaming ? 'Streaming live' : 'Updates every 15s'}</Text>
+            </View>
           </View>
           {trades.length === 0 ? (
             <Body muted style={{ fontSize: 13 }}>No trades in the past day, or this token has no pool yet.</Body>
           ) : (
-            trades.slice(0, 25).map((t, i) => {
+            trades.slice(0, 25).map((t) => {
               const buyT = t.kind === 'buy';
               const tint = buyT ? colors.accent : colors.danger;
               return (
                 <Pressable
-                  key={`${t.tx}-${i}`}
+                  key={`${t.tx}:${t.kind}`}
                   onPress={() => Linking.openURL(explorerTxUrl(t.tx, network.id))}
-                  style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 }, pressed && { opacity: 0.6 }]}
+                  style={({ pressed }) => [
+                    { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingHorizontal: 6, marginHorizontal: -6, borderRadius: 10 },
+                    // A trade that just streamed in glows for a moment.
+                    now - (arrived.current.get(t.tx) ?? 0) < 2500 && { backgroundColor: buyT ? 'rgba(25,211,162,0.12)' : 'rgba(255,90,110,0.12)' },
+                    pressed && { opacity: 0.6 },
+                  ]}
                 >
                   <Ionicons name={buyT ? 'arrow-up-circle' : 'arrow-down-circle'} size={22} color={tint} />
                   <View style={{ flex: 1 }}>

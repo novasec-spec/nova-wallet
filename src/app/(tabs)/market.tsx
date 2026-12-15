@@ -17,7 +17,7 @@ import { fetchTokenStats, fetchTrending, formatCompactUsd, formatPrice, searchTo
 type Interval = '1h' | '6h' | '24h';
 
 /** A row for a token we have full market stats for (trending, search, watchlist). */
-function StatsRow({ t, interval = '24h', onPress }: { t: TokenStats; interval?: Interval; onPress: () => void }) {
+const StatsRow = React.memo(function StatsRow({ t, interval = '24h', onPress }: { t: TokenStats; interval?: Interval; onPress: () => void }) {
   const change = t.periods[interval]?.priceChange ?? null;
   const up = (change ?? 0) >= 0;
   return (
@@ -46,11 +46,11 @@ function StatsRow({ t, interval = '24h', onPress }: { t: TokenStats; interval?: 
       </View>
     </Pressable>
   );
-}
+});
 
 type Item = { mint: string; symbol: string; name: string; icon?: string };
 
-function MarketRow({ item, price, onPress }: { item: Item; price?: Price; onPress: () => void }) {
+const MarketRow = React.memo(function MarketRow({ item, price, onPress }: { item: Item; price?: Price; onPress: () => void }) {
   const up = (price?.change24h ?? 0) >= 0;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
@@ -72,7 +72,7 @@ function MarketRow({ item, price, onPress }: { item: Item; price?: Price; onPres
       </View>
     </Pressable>
   );
-}
+});
 
 export default function Market() {
   const navigation = useNavigation();

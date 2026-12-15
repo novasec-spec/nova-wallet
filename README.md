@@ -26,6 +26,8 @@ Your keys are made and kept on your phone. There is no server: the app talks str
 - **Live balances** (new in 1.3): while the wallet is open and unlocked it listens for changes to your address and token accounts and updates within a second or two of coins arriving, with a 30-second refresh as a backup. A green "Live" pill shows on the balance card.
 - **Search, trending and watchlist** (new in 1.3): the Market tab searches every Solana token by name or symbol (verified ones first), shows the top 20 trending tokens over 1h, 6h or 24h, and a watchlist of tokens you star on their page.
 - **DexScreener-style trading view** (new in 1.4): every token page shows its main trading pair from DexScreener: live price in USD and SOL, 5m/1h/6h/24h price change, 24h volume, market cap, FDV, liquidity in dollars plus how much of the token and SOL sit in the pool, 24h buys and sells, and the pair's age, with a link to the pair on DexScreener. The chart switches between a line and green and red candlesticks (touch a candle for open, high, low and close) and has a 4H range. A Recent trades list shows the latest buys and sells with size, price and wallet; tap one to see it on the explorer. The pair updates every 10 seconds, trades every 15 and the chart every 30, with no pulling to refresh.
+- **Second-by-second market** (new in 1.5): on a token page the app listens to the token's main pool on Solana itself (over the RPC websocket) and shows each buy and sell the moment it's confirmed, usually within a second. New trades slide in and glow green or red. The price rolls to each new value and flashes, and the chart's newest candle or line point moves every second, with a pulsing dot on the live price. DexScreener is checked every 2 seconds as well, and GeckoTerminal fills in older trades every 15.
+- **New start-up** (new in 1.5): a dark splash screen with the glowing NovaWallet orb instead of the default one, then a short animated intro into the app. Screens slide in, tabs glide, and list rows redraw less.
 - **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Since 1.2 there are no extra "real money" banners on Mainnet; every send and swap still shows a review screen and asks for your PIN or fingerprint before it signs.
 
 ## How your keys are kept safe
@@ -110,6 +112,7 @@ All free, no sign-up or key needed:
 
 - **DexScreener API** (`api.dexscreener.com/token-pairs/v1/solana/<mint>`, about 300 calls a minute): price, liquidity, volume, price change and buy/sell counts for the token's pools.
 - **GeckoTerminal API** (`api.geckoterminal.com`, about 30 calls a minute): candles (OHLCV) for the chart and the recent trades list.
+- **Solana itself**, through your RPC's websocket: every transaction on the token's main pool, read as a buy or sell from the trader's own balance changes. This works for any DEX. The public RPC allows a few reads a second, so on very busy tokens some trades are skipped (the list still fills from GeckoTerminal); your own RPC URL in Settings lifts that.
 - **Jupiter Tokens API** (`lite-api.jup.ag/tokens/v2`, or `api.jup.ag` with your key): holders, supply, safety checks, links, search and trending.
 
 The app only reads from these; nothing about your wallet is sent to them except the token address you're looking at.
@@ -137,7 +140,7 @@ The default RPC URLs are Solana's public ones. They're rate-limited and the Main
 - phrase and private-key import, including refusing a tampered key;
 - amount parsing and formatting, PIN rules, address and QR parsing;
 - the real send and swap-check code running against [LiteSVM](https://github.com/LiteSVM/litesvm), a local Solana runtime: SOL sends, the rent minimum for new addresses, SPL Token and Token-2022 sends that open the receiver's token account, refusing a token account for a different token, and refusing a swap transaction that isn't yours;
-- market data parsing with saved samples of Jupiter, GeckoTerminal and DexScreener replies: stats, pairs (either side), trades, candles, links (only https is kept), price history order, picking the biggest pool, search order and number formatting. The live APIs themselves are only reached from the app.
+- market data parsing with saved samples of Jupiter, GeckoTerminal and DexScreener replies: stats, pairs (either side), trades, candles, reading on-chain swaps (SOL, wrapped SOL and USDC), live chart ticks, links (only https is kept), price history order, picking the biggest pool, search order and number formatting. The live APIs themselves are only reached from the app.
 
 ## Project layout
 

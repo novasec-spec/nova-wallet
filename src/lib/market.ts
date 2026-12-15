@@ -314,6 +314,7 @@ export interface DexPair {
   url?: string; // dexscreener.com page
   symbol?: string; // the token's symbol
   otherSymbol?: string; // what it trades against, usually SOL
+  otherMint?: string; // that token's mint (wrapped SOL for SOL)
   priceUsd: number | null;
   priceInOther: number | null; // price in SOL (or the other side)
   change: Partial<Record<Window, number | null>>;
@@ -371,6 +372,7 @@ export function parseDexPairs(json: any, mint: string): DexPair | null {
     url: url && /^https:\/\/(www\.)?dexscreener\.com\//i.test(url) ? url : undefined,
     symbol: str(flipped ? p.quoteToken?.symbol : p.baseToken?.symbol),
     otherSymbol: str(flipped ? p.baseToken?.symbol : p.quoteToken?.symbol),
+    otherMint: str(flipped ? p.baseToken?.address : p.quoteToken?.address),
     priceUsd: flipped ? (base != null && native ? base / native : null) : base,
     priceInOther: flipped ? (native ? 1 / native : null) : native,
     // DexScreener's % change and market cap are for the base token, so they only apply when it's ours.
@@ -393,7 +395,7 @@ const dexCache = new Map<string, { at: number; pair: DexPair | null }>();
 export async function fetchDexPair(mint: string, force = false): Promise<DexPair | null> {
   const id = toMarketMint(mint);
   const hit = dexCache.get(id);
-  if (!force && hit && Date.now() - hit.at < 8_000) return hit.pair;
+  if (!force && hit && Date.now() - hit.at < 1_500) return hit.pair;
   try {
     const res = await fetchWithTimeout(`${DEX}/token-pairs/v1/solana/${id}`, 8000);
     if (!res.ok) return hit?.pair ?? null;

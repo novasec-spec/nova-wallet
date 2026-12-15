@@ -9,6 +9,8 @@ export default function TabsLayout() {
         headerStyle: { backgroundColor: glass.bgTop },
         headerTintColor: colors.text,
         headerShadowVisible: false,
+        // Tabs glide into each other instead of snapping.
+        animation: 'shift',
         tabBarStyle: { backgroundColor: 'rgba(14,16,30,0.96)', borderTopColor: glass.border, height: 64, paddingTop: 6 },
         tabBarLabelStyle: { fontWeight: '700' },
         tabBarActiveTintColor: colors.primary,

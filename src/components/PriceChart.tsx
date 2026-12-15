@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { PanResponder, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, PanResponder, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import type { ChartPoint } from '../lib/market';
@@ -17,13 +17,23 @@ export function PriceChart({
   height = 200,
   onScrub,
   mode = 'line',
+  live = false,
 }: {
   points: ChartPoint[];
   color: string;
   height?: number;
   onScrub?: (p: ChartPoint | null) => void;
   mode?: ChartMode;
+  /** Shows a pulsing dot on the newest price. */
+  live?: boolean;
 }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!live) return;
+    const loop = Animated.loop(Animated.timing(pulse, { toValue: 1, duration: 1200, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [live, pulse]);
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
   const last = useRef<number | null>(null);
@@ -140,6 +150,22 @@ export function PriceChart({
             <Circle cx={geo.x(points.length - 1)} cy={geo.y(points[points.length - 1].price)} r={4} fill={color} />
           )}
         </Svg>
+      )}
+      {geo && live && active == null && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: geo.x(points.length - 1) - 10,
+            top: geo.y(points[points.length - 1].price) - 10,
+            width: 20,
+            height: 20,
+            borderRadius: 10,
+            backgroundColor: color,
+            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.55, 0] }),
+            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.8] }) }],
+          }}
+        />
       )}
     </View>
   );

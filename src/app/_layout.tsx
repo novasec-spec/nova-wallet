@@ -1,11 +1,17 @@
-import React from 'react';
-import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WalletProvider, useWallet } from '../state/WalletContext';
 import { LockScreen } from '../components/LockScreen';
 import { colors, glass } from '../components/theme';
+import { IntroSplash, SplashOrb } from '../components/IntroSplash';
+
+// Keep the native splash up until the wallet has loaded, then cross-fade into the app.
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ duration: 250, fade: true });
 
 export default function RootLayout() {
   return (
@@ -13,6 +19,7 @@ export default function RootLayout() {
       <WalletProvider>
         <StatusBar style="light" />
         <Navigation />
+        <Intro />
       </WalletProvider>
     </SafeAreaProvider>
   );
@@ -24,14 +31,26 @@ const header = {
   headerTitleStyle: { fontWeight: '700' as const },
   contentStyle: { backgroundColor: glass.bgTop },
   headerShadowVisible: false,
+  // The same smooth slide on Android as on iPhone, with swipe back.
+  animation: 'ios_from_right' as const,
+  gestureEnabled: true,
 };
+
+function Intro() {
+  const { status } = useWallet();
+  const ready = status !== 'loading';
+  useEffect(() => {
+    if (ready) SplashScreen.hideAsync().catch(() => {});
+  }, [ready]);
+  return <IntroSplash ready={ready} />;
+}
 
 function Navigation() {
   const { status } = useWallet();
   if (status === 'loading') {
     return (
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }]}>
-        <ActivityIndicator color={colors.primary} size="large" />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0B0E14', alignItems: 'center', justifyContent: 'center' }]}>
+        <SplashOrb size={220} />
       </View>
     );
   }

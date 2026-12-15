@@ -3,7 +3,7 @@
     "name": "NovaWallet",
     "slug": "nova-wallet",
     "scheme": "novawallet",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.novasec.wallet",
-      "versionCode": 5,
+      "versionCode": 6,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0B0E14",
@@ -48,6 +48,19 @@
         "expo-local-authentication",
         {
           "faceIDPermission": "NovaWallet uses Face ID to unlock your wallet and approve sends."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0E14",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0B0E14"
+          }
         }
       ]
     ]

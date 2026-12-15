@@ -6,7 +6,7 @@ import { formatAmount } from '../lib/amount';
 import { formatChange, formatUsd, Price, usdValue } from '../lib/prices';
 import type { TokenRow as Row } from '../state/useBalances';
 
-export function TokenRowView({ row, onPress, price, hidden }: { row: Row; onPress?: () => void; price?: Price; hidden?: boolean }) {
+function TokenRowViewInner({ row, onPress, price, hidden }: { row: Row; onPress?: () => void; price?: Price; hidden?: boolean }) {
   const value = usdValue(row.amount, row.decimals, price);
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.row, pressed && { opacity: 0.7 }]}>
@@ -37,3 +37,6 @@ const s = StyleSheet.create({
   name: { color: colors.muted, fontSize: 13 },
   amount: { color: colors.text, fontSize: 16, fontWeight: '600' },
 });
+
+/** Memoised so the wallet list doesn't redraw every row when one balance or price changes. */
+export const TokenRowView = React.memo(TokenRowViewInner);
