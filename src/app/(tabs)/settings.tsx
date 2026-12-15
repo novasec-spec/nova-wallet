@@ -21,16 +21,7 @@ export default function SettingsScreen() {
 
   const pickNetwork = (id: NetworkId) => {
     if (id === settings.network) return;
-    if (NETWORKS[id].isMainnet) {
-      Alert.alert(
-        'Switch to Mainnet?',
-        'On Mainnet your coins are real money. Every send and swap is final and cannot be reversed. Double-check addresses before you send.',
-        [
-          { text: 'Stay on test network', style: 'cancel' },
-          { text: 'Use Mainnet', style: 'destructive', onPress: () => updateSettings({ network: id }) },
-        ],
-      );
-    } else updateSettings({ network: id });
+    updateSettings({ network: id });
   };
 
   const saveRpc = async () => {
@@ -77,7 +68,6 @@ export default function SettingsScreen() {
             <Chip key={id} label={NETWORKS[id].label} selected={settings.network === id} onPress={() => pickNetwork(id)} />
           ))}
         </View>
-        {network.isMainnet && <Banner kind="danger">You are on Mainnet. Coins here are real money.</Banner>}
         <Label>Your own RPC link (optional)</Label>
         <Input value={rpc} onChangeText={setRpc} placeholder={network.defaultRpc} keyboardType="url" />
         <Body muted style={{ fontSize: 13 }}>The free public link is slow and limited. A free key from an RPC provider makes balances and sends more reliable.</Body>
@@ -146,6 +136,12 @@ export default function SettingsScreen() {
             : `${settings.contacts.length} saved ${settings.contacts.length === 1 ? 'contact' : 'contacts'}.`}
         </Body>
         <Button title="Open address book" icon="people" variant="secondary" onPress={() => router.push('/contacts')} />
+      </Card>
+
+      <Card>
+        <Label>Get SOL back</Label>
+        <Body muted style={{ fontSize: 13 }}>Close empty token accounts and get back the small SOL deposit each one holds.</Body>
+        <Button title="Find empty accounts" icon="sparkles-outline" variant="secondary" onPress={() => router.push('/cleanup')} />
       </Card>
 
       <Card>

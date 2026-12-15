@@ -171,7 +171,6 @@ export default function Send() {
 
   return (
     <Screen>
-      {network.isMainnet && <Banner kind="danger" title="Real money">Sends on Mainnet are final. Nobody can reverse a send to a wrong address.</Banner>}
       <Label>Token</Label>
       <TokenSelect row={row} onPress={() => setPicker(true)} />
       <Label>To</Label>
@@ -213,7 +212,7 @@ export default function Send() {
       {review && (
         <Card>
           <Label>Check before you send</Label>
-          <KeyValue k="Network" v={network.label} color={network.isMainnet ? colors.danger : colors.accent} />
+          <KeyValue k="Network" v={network.label} color={colors.accent} />
           <KeyValue k="Sending" v={`${formatAmount(review.amount, review.row.decimals)} ${review.row.symbol}`} strong />
           {contact && <KeyValue k="Contact" v={contact.name} strong />}
           <KeyValue k="To" v={review.to.toBase58()} />
@@ -230,9 +229,9 @@ export default function Send() {
             <Banner key={w} kind="warn">{w}</Banner>
           ))}
           <Button
-            title={network.isMainnet ? 'Send real coins' : 'Confirm and send'}
+            title="Confirm and send"
             icon="paper-plane"
-            variant={network.isMainnet ? 'danger' : 'primary'}
+            variant="primary"
             loading={busy}
             onPress={confirm}
           />

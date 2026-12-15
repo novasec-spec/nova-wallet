@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Banner, Body, Button, Card, KeyValue, Label, Screen, Title, Input } from '../components/ui';
+import { Banner, Body, Button, Card, Chip, KeyValue, Label, Screen, Title, Input } from '../components/ui';
 import { TokenPicker, TokenSelect } from '../components/TokenPicker';
 import { colors } from '../components/theme';
 import { useWallet } from '../state/WalletContext';
@@ -19,8 +19,11 @@ const SOL_RESERVE = 10_000_000n; // 0.01 SOL
 export default function Swap() {
   const { connection, publicKey, network, settings, jupiterKey, withSigner, refresh } = useWallet();
   const { rows } = useBalances();
-  const [fromMint, setFromMint] = useState(NATIVE_SOL);
-  const [toMint, setToMint] = useState<string | null>(null);
+  // Buy and Sell open this screen with the two tokens already picked.
+  const params = useLocalSearchParams<{ from?: string; to?: string; mode?: 'buy' | 'sell' }>();
+  const navigation = useNavigation();
+  const [fromMint, setFromMint] = useState(params.from || NATIVE_SOL);
+  const [toMint, setToMint] = useState<string | null>(params.to || null);
   const [amountText, setAmountText] = useState('');
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [quote, setQuote] = useState<SwapQuote | null>(null);
@@ -43,6 +46,11 @@ export default function Swap() {
   }, [rows, settings.network]);
 
   const from = (rows ?? []).find((r) => r.mint === fromMint);
+
+  React.useLayoutEffect(() => {
+    const target = params.mode === 'sell' ? from : destinations.find((r) => r.mint === toMint);
+    if (params.mode && target) navigation.setOptions({ title: `${params.mode === 'buy' ? 'Buy' : 'Sell'} ${target.symbol}` });
+  }, [navigation, params.mode, from?.symbol, toMint, destinations]);
   const to = destinations.find((r) => r.mint === toMint);
   const amount = from ? parseAmount(amountText, from.decimals) : null;
 
@@ -103,6 +111,14 @@ export default function Swap() {
     setAmountText(max > 0n ? toInputString(max, from.decimals) : '0');
   };
 
+  /** Fills in a share of what you hold, e.g. 0.5 for half. */
+  const setShare = (share: number) => {
+    if (!from) return;
+    const base = from.mint === NATIVE_SOL ? from.amount - SOL_RESERVE : from.amount;
+    const part = (base * BigInt(Math.round(share * 100))) / 100n;
+    setAmountText(part > 0n ? toInputString(part, from.decimals) : '0');
+  };
+
   const flip = () => {
     if (!toMint) return;
     const held = (rows ?? []).some((r) => r.mint === toMint && (r.mint === NATIVE_SOL || r.amount > 0n));
@@ -149,7 +165,6 @@ export default function Swap() {
 
   return (
     <Screen>
-      <Banner kind="danger" title="Real money">Swaps on Mainnet use real coins and can't be undone.</Banner>
       <Label>You pay</Label>
       <TokenSelect row={from} onPress={() => setPicker('from')} />
       <Input
@@ -159,6 +174,14 @@ export default function Swap() {
         keyboardType="decimal-pad"
         right={<Button title="Max" variant="ghost" onPress={setMax} style={{ paddingHorizontal: 8 }} />}
       />
+      {from && from.amount > 0n && (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Chip label="25%" onPress={() => setShare(0.25)} />
+          <Chip label="50%" onPress={() => setShare(0.5)} />
+          <Chip label="75%" onPress={() => setShare(0.75)} />
+          <Chip label="Max" onPress={setMax} />
+        </View>
+      )}
       <Button title="Switch direction" icon="swap-vertical" variant="ghost" onPress={flip} />
       <Label>You get</Label>
       <TokenSelect row={to} onPress={() => setPicker('to')} />
@@ -182,7 +205,12 @@ export default function Swap() {
           {stale ? (
             <Button title="Price is old, get a new one" icon="refresh" variant="secondary" onPress={refetch} />
           ) : (
-            <Button title="Swap real coins" icon="swap-horizontal" variant="danger" loading={busy} onPress={confirm} />
+            <Button
+              title={params.mode === 'buy' && to ? `Buy ${to.symbol}` : params.mode === 'sell' && from ? `Sell ${from.symbol}` : 'Confirm swap'}
+              icon="swap-horizontal"
+              loading={busy}
+              onPress={confirm}
+            />
           )}
         </Card>
       )}

@@ -54,6 +54,7 @@ function Navigation() {
           <Stack.Screen name="change-pin" options={{ title: 'Change PIN' }} />
           <Stack.Screen name="token" options={{ title: 'Token' }} />
           <Stack.Screen name="contacts" options={{ title: 'Address book' }} />
+          <Stack.Screen name="cleanup" options={{ title: 'Get SOL back' }} />
         </Stack.Protected>
       </Stack>
       {status === 'locked' && <LockScreen />}

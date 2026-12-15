@@ -35,6 +35,26 @@ const KNOWN: Record<NetworkId, TokenInfo[]> = {
   testnet: [{ mint: WSOL_MINT, symbol: 'wSOL', name: 'Wrapped SOL', decimals: 9 }],
 };
 
+/**
+ * Your own tokens. They always show in the wallet on Mainnet, even before you hold any,
+ * and can be bought, sold and swapped through Jupiter. Decimals and names are read from the chain;
+ * the symbol and name here are only used until that lookup answers.
+ */
+export const FEATURED_TOKENS: Partial<Record<NetworkId, Array<{ mint: string; symbol: string; name: string }>>> = {
+  'mainnet-beta': [
+    { mint: 'AvaP5DWaVbzR2ivd43XpGZhGNgpKmfqSBaAXTTBhBe5E', symbol: 'KILE', name: 'Kilele' },
+    { mint: '4nC51sNqm5NbJYUea3GvdEGRYr8PTU7EfHkWVmFTpump', symbol: 'JESUS', name: 'JESUS' },
+  ],
+};
+
+export function featuredTokens(network: NetworkId) {
+  return FEATURED_TOKENS[network] ?? [];
+}
+
+export function isFeatured(network: NetworkId, mint: string): boolean {
+  return featuredTokens(network).some((t) => t.mint === mint);
+}
+
 export function knownTokens(network: NetworkId): TokenInfo[] {
   return KNOWN[network];
 }
@@ -120,6 +140,8 @@ export async function lookupTokenMeta(
       }
     } catch {}
   }
+  const featured = featuredTokens(network).find((t) => t.mint === mint);
+  if (featured) result = { ...result, symbol: result.symbol || featured.symbol, name: result.name || featured.name };
   cache.set(key, result);
   return result;
 }

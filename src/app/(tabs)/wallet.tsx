@@ -32,7 +32,7 @@ export default function WalletHome() {
 
   const address = publicKey?.toBase58() ?? '';
   const sol = rows?.[0];
-  const tokens = (rows ?? []).slice(1).filter((r) => !settings.hideZeroBalances || r.amount > 0n || r.custom);
+  const tokens = (rows ?? []).slice(1).filter((r) => !settings.hideZeroBalances || r.amount > 0n || r.custom || r.featured);
 
   // Total value and the weighted 24h change, from whatever has a price.
   const totals = useMemo(() => {
@@ -80,12 +80,6 @@ export default function WalletHome() {
 
   return (
     <Screen refreshControl={<RefreshControl refreshing={loading && !!rows} onRefresh={reload} tintColor={colors.primary} />}>
-      {network.isMainnet && (
-        <Banner kind="danger" title="Mainnet: real money">
-          Sends and swaps here move real coins and cannot be undone.
-        </Banner>
-      )}
-
       <LiquidCard>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <GlassPill onPress={copy}>

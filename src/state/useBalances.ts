@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useWallet } from './WalletContext';
 import { fetchBalances, getMintInfo, TokenHolding, friendlyError } from '../lib/solana';
-import { lookupTokenMeta, shortAddress, SOL_INFO, TokenInfo } from '../lib/tokens';
+import { featuredTokens, lookupTokenMeta, shortAddress, SOL_INFO, TokenInfo } from '../lib/tokens';
 
 export interface TokenRow extends TokenInfo {
   amount: bigint;
   holding?: TokenHolding; // missing for SOL and for added tokens you don't hold yet
   custom?: boolean;
+  featured?: boolean; // one of your own tokens (KILE, JESUS), always shown on Mainnet
 }
 
 const cache = new Map<string, TokenRow[]>();
@@ -52,6 +53,29 @@ export function useBalances() {
           custom: true,
         });
       }
+      const featured = featuredTokens(settings.network);
+      for (const f of featured) {
+        const have = list.find((r) => r.mint === f.mint);
+        if (have) {
+          have.featured = true;
+          continue;
+        }
+        const info = await getMintInfo(connection, f.mint);
+        if (!info) continue;
+        const m = await lookupTokenMeta(connection, settings.network, f.mint, info.programId);
+        list.push({
+          mint: f.mint,
+          symbol: m.symbol || f.symbol,
+          name: m.name || f.name,
+          decimals: info.decimals,
+          icon: m.icon,
+          amount: 0n,
+          featured: true,
+        });
+      }
+      // SOL first, then your own tokens in the order above, then everything else as it came.
+      const rank = (r: TokenRow) => (r.mint === SOL_INFO.mint ? -1 : r.featured ? featured.findIndex((f) => f.mint === r.mint) : featured.length);
+      list.sort((a, b) => rank(a) - rank(b));
       cache.set(key, list);
       setRows(list);
     } catch (e) {

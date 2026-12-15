@@ -12,14 +12,19 @@ import { usePrices } from '../state/usePrices';
 import { formatAmount } from '../lib/amount';
 import { formatChange, formatUsd, usdValue } from '../lib/prices';
 import { explorerAddressUrl } from '../lib/networks';
-import { NATIVE_SOL, shortAddress } from '../lib/tokens';
+import { isFeatured, knownToken, NATIVE_SOL, shortAddress } from '../lib/tokens';
+import type { TokenRow } from '../state/useBalances';
+
+const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 export default function TokenDetail() {
   const { mint = NATIVE_SOL } = useLocalSearchParams<{ mint?: string }>();
   const navigation = useNavigation();
   const { network, settings, updateSettings, publicKey } = useWallet();
   const { rows } = useBalances();
-  const row = (rows ?? []).find((r) => r.mint === mint);
+  // A token you don't hold yet (opened from Market) still gets a page, so you can buy it.
+  const known = knownToken(settings.network, mint);
+  const row: TokenRow | undefined = (rows ?? []).find((r) => r.mint === mint) ?? (known ? { ...known, amount: 0n } : undefined);
   const prices = usePrices(row ? [row.mint] : []);
   const price = row ? prices.get(row.mint) : undefined;
   const [copied, setCopied] = useState(false);
@@ -82,9 +87,43 @@ export default function TokenDetail() {
         <View style={{ flexDirection: 'row', marginTop: 20, alignSelf: 'stretch' }}>
           <GlassOrb icon="arrow-up" label="Send" disabled={row.amount === 0n} onPress={() => router.push({ pathname: '/send', params: { mint: row.mint } })} />
           <GlassOrb icon="arrow-down" label="Receive" onPress={() => router.push('/receive')} />
-          {network.canSwap && <GlassOrb icon="swap-horizontal" label="Swap" onPress={() => router.push('/swap')} />}
+          {network.canSwap && (
+            <GlassOrb
+              icon="swap-horizontal"
+              label="Swap"
+              onPress={() => router.push({ pathname: '/swap', params: row.amount > 0n ? { from: row.mint } : { to: row.mint } })}
+            />
+          )}
         </View>
       </LiquidCard>
+
+      {network.canSwap && (
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button
+            title={`Buy ${row.symbol}`}
+            icon="add-circle-outline"
+            style={{ flex: 1 }}
+            onPress={() =>
+              router.push({ pathname: '/swap', params: isSol ? { from: USDC, to: NATIVE_SOL, mode: 'buy' } : { from: NATIVE_SOL, to: row.mint, mode: 'buy' } })
+            }
+          />
+          <Button
+            title={`Sell ${row.symbol}`}
+            icon="remove-circle-outline"
+            variant="secondary"
+            style={{ flex: 1 }}
+            disabled={row.amount === 0n}
+            onPress={() =>
+              router.push({ pathname: '/swap', params: isSol ? { from: NATIVE_SOL, to: USDC, mode: 'sell' } : { from: row.mint, to: NATIVE_SOL, mode: 'sell' } })
+            }
+          />
+        </View>
+      )}
+      {isFeatured(settings.network, row.mint) && (
+        <Body muted style={{ fontSize: 13 }}>
+          One of your own tokens. It always shows in your wallet on Mainnet. Buying and selling works once it has a market that Jupiter can trade.
+        </Body>
+      )}
 
       <Card>
         {price && <KeyValue k="Price" v={formatUsd(price.usd)} />}

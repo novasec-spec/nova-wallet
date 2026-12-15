@@ -15,6 +15,7 @@ import {
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
+  createCloseAccountInstruction,
   createTransferCheckedInstruction,
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
@@ -57,6 +58,15 @@ export function parseScannedText(text: string): { address: string; amount?: stri
     };
   }
   return parseAddress(raw) ? { address: raw } : null;
+}
+
+/** Builds a Solana Pay link (solana:<address>?amount=..&spl-token=..) that wallets read when scanned. */
+export function buildPaymentLink(address: string, amount?: string, splToken?: string, label?: string): string {
+  const q: string[] = [];
+  if (amount && /^\d*(\.\d*)?$/.test(amount) && Number(amount) > 0) q.push(`amount=${amount.replace(/\.$/, '')}`);
+  if (splToken) q.push(`spl-token=${splToken}`);
+  if (label) q.push(`label=${encodeURIComponent(label)}`);
+  return `solana:${address}${q.length ? '?' + q.join('&') : ''}`;
 }
 
 export interface TokenHolding {
@@ -295,6 +305,95 @@ export async function fetchHistory(connection: Connection, owner: PublicKey, lim
     for (const [mint, e] of byMint) if (e.post !== e.pre) item.tokenChanges.push({ mint, change: e.post - e.pre, decimals: e.decimals });
     return item;
   });
+}
+
+/** An empty token account of yours. Closing it gives back the SOL deposit it holds. */
+export interface EmptyTokenAccount {
+  address: string;
+  mint: string;
+  programId: string;
+  lamports: bigint;
+}
+
+/**
+ * Picks the token accounts that are safe to close: no tokens in them, owned by you, nobody else
+ * set as close authority, not frozen, and (Token-2022) no fees held back in them. Exported for tests.
+ */
+export function pickClosableAccounts(
+  owner: PublicKey,
+  items: Array<{ pubkey: PublicKey; account: { lamports: number; data: unknown } }>,
+  programId: string,
+  keepMints: string[] = [],
+): EmptyTokenAccount[] {
+  const out: EmptyTokenAccount[] = [];
+  const me = owner.toBase58();
+  for (const item of items) {
+    const info = (item.account.data as ParsedAccountData)?.parsed?.info;
+    if (!info?.tokenAmount || info.tokenAmount.amount !== '0') continue;
+    if (info.owner !== me || info.state === 'frozen') continue;
+    if (info.closeAuthority && info.closeAuthority !== me) continue;
+    if (keepMints.includes(info.mint)) continue;
+    const withheld = (info.extensions ?? []).find((e: any) => e?.extension === 'transferFeeAmount')?.state?.withheldAmount;
+    if (withheld && Number(withheld) > 0) continue;
+    out.push({ address: item.pubkey.toBase58(), mint: info.mint, programId, lamports: BigInt(item.account.lamports) });
+  }
+  return out;
+}
+
+export async function findEmptyTokenAccounts(connection: Connection, owner: PublicKey, keepMints: string[] = []): Promise<EmptyTokenAccount[]> {
+  const [legacy, t22] = await Promise.all([
+    connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
+    connection.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_2022_PROGRAM_ID }).catch(() => ({ value: [] })),
+  ]);
+  return [
+    ...pickClosableAccounts(owner, legacy.value, TOKEN_PROGRAM_ID.toBase58(), keepMints),
+    ...pickClosableAccounts(owner, t22.value, TOKEN_2022_PROGRAM_ID.toBase58(), keepMints),
+  ];
+}
+
+/** Instructions that close the given empty accounts and send their deposits back to you. */
+export function buildCloseInstructions(owner: PublicKey, accounts: EmptyTokenAccount[]): TransactionInstruction[] {
+  return accounts.map((a) => createCloseAccountInstruction(new PublicKey(a.address), owner, owner, [], new PublicKey(a.programId)));
+}
+
+export const CLOSE_BATCH = 8;
+
+/**
+ * Closes empty token accounts a few per transaction. If a batch fails, its accounts are tried one by one
+ * so one odd account doesn't block the rest. Returns what was closed and what wasn't.
+ */
+export async function closeEmptyTokenAccounts(
+  connection: Connection,
+  signer: Keypair,
+  accounts: EmptyTokenAccount[],
+  priorityMicroLamports = 0,
+): Promise<{ closed: EmptyTokenAccount[]; failed: EmptyTokenAccount[]; signatures: string[] }> {
+  const closed: EmptyTokenAccount[] = [];
+  const failed: EmptyTokenAccount[] = [];
+  const signatures: string[] = [];
+  const run = async (batch: EmptyTokenAccount[]) => {
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+    const ixs = [ComputeBudgetProgram.setComputeUnitLimit({ units: 10_000 + 5_000 * batch.length })];
+    if (priorityMicroLamports > 0) ixs.push(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityMicroLamports }));
+    const tx = buildTransaction(signer.publicKey, [...ixs, ...buildCloseInstructions(signer.publicKey, batch)], blockhash);
+    signatures.push(await signAndSend(connection, tx, signer, lastValidBlockHeight));
+    closed.push(...batch);
+  };
+  for (let i = 0; i < accounts.length; i += CLOSE_BATCH) {
+    const batch = accounts.slice(i, i + CLOSE_BATCH);
+    try {
+      await run(batch);
+    } catch {
+      for (const one of batch) {
+        try {
+          await run([one]);
+        } catch {
+          failed.push(one);
+        }
+      }
+    }
+  }
+  return { closed, failed, signatures };
 }
 
 export async function getMintInfo(connection: Connection, mint: string): Promise<{ decimals: number; programId: string } | null> {

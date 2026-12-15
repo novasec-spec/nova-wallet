@@ -17,7 +17,12 @@ Your keys are made and kept on your phone. There is no server: the app talks str
 - **Address book** (new in 1.1): save names for addresses you send to, pick them on the Send screen, and save a new address right after sending.
 - **Hide amounts** (new in 1.1): an eye button on the home card (or Settings) hides balances when someone is looking.
 - **Liquid glass look** (new in 1.1): glass cards, a glowing gradient balance card, round glass action buttons and a new app icon.
-- **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Mainnet shows a red "real money" warning everywhere it matters.
+- **Your own tokens** (new in 1.2): KILE (`AvaP5DWaVbzR2ivd43XpGZhGNgpKmfqSBaAXTTBhBe5E`) and JESUS (`4nC51sNqm5NbJYUea3GvdEGRYr8PTU7EfHkWVmFTpump`) are built in on Mainnet. They always show in the wallet, at the top, even before you hold any. Edit `FEATURED_TOKENS` in `src/lib/tokens.ts` to change them.
+- **Buy and Sell** (new in 1.2): every token page on Mainnet has Buy (with SOL) and Sell (for SOL) buttons that open Swap ready to go. Swap also has 25%, 50%, 75% and Max buttons. Buying or selling a token only works once it has a market (a liquidity pool) that Jupiter can trade.
+- **Market tab** (new in 1.2): prices and 24-hour change for your tokens and popular Solana tokens. Paste any token address to open it and buy it.
+- **Get SOL back** (new in 1.2): Settings finds token accounts you've emptied and closes them, returning the ~0.002 SOL deposit each one holds. Your own tokens are left alone.
+- **Ask for an amount** (new in 1.2): Receive can show a Solana Pay QR code and link for a set amount of SOL or any token, which most wallets fill in when they scan it.
+- **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Since 1.2 there are no extra "real money" banners on Mainnet; every send and swap still shows a review screen and asks for your PIN or fingerprint before it signs.
 
 ## How your keys are kept safe
 

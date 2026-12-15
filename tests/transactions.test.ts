@@ -214,3 +214,25 @@ test('Metaplex metadata parsing', () => {
   assert.deepEqual(meta, { name: 'Kilele', symbol: 'KILE', uri: 'https://x.example/k.json' });
   assert.equal(parseMetaplexMetadata(Buffer.alloc(10)), null);
 });
+
+test('closing an empty token account gives its SOL deposit back', async () => {
+  const { buildCloseInstructions } = await import('../src/lib/solana');
+  const svm = new SVM();
+  const me = Keypair.generate();
+  svm.airdrop(me.publicKey, 5n * LAMPORTS);
+  for (const programId of [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+    const mint = Keypair.generate();
+    const size = programId.equals(TOKEN_2022_PROGRAM_ID) ? getMintLen([]) : MINT_SIZE;
+    send(svm, me, [
+      SystemProgram.createAccount({ fromPubkey: me.publicKey, newAccountPubkey: mint.publicKey, lamports: Number(svm.rent(size)), space: size, programId }),
+      createInitializeMint2Instruction(mint.publicKey, 6, me.publicKey, null, programId),
+    ], [mint]);
+    const ata = getAssociatedTokenAddressSync(mint.publicKey, me.publicKey, false, programId);
+    send(svm, me, [createAssociatedTokenAccountInstruction(me.publicKey, ata, me.publicKey, mint.publicKey, programId)]);
+    const deposit = BigInt(svm.getAccount(ata)!.lamports);
+    const before = svm.getBalance(me.publicKey)!;
+    send(svm, me, buildCloseInstructions(me.publicKey, [{ address: ata.toBase58(), mint: mint.publicKey.toBase58(), programId: programId.toBase58(), lamports: deposit }]));
+    assert.equal(svm.getAccount(ata), null, 'account is gone');
+    assert.equal(svm.getBalance(me.publicKey)! - before, deposit - 5000n, 'deposit came back, minus the fee');
+  }
+});
