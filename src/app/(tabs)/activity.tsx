@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Linking, Pressable, RefreshControl, Text, 
 import { Ionicons } from '@expo/vector-icons';
 import { Banner, Body } from '../../components/ui';
 import { colors } from '../../components/theme';
+import { GlassBackground } from '../../components/glass';
 import { useWallet } from '../../state/WalletContext';
 import { fetchHistory, friendlyError, HistoryItem } from '../../lib/solana';
 import { formatAmount } from '../../lib/amount';
@@ -57,8 +58,10 @@ export default function Activity() {
   }, [connection, publicKey, refreshTick]);
 
   return (
+    <View style={{ flex: 1 }}>
+    <GlassBackground />
     <FlatList
-      style={{ backgroundColor: colors.bg }}
+      style={{ backgroundColor: 'transparent' }}
       contentContainerStyle={{ padding: 16, gap: 10 }}
       data={items ?? []}
       keyExtractor={(i) => i.signature}
@@ -75,9 +78,9 @@ export default function Activity() {
         return (
           <Pressable
             onPress={() => Linking.openURL(explorerTxUrl(item.signature, settings.network))}
-            style={{ flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: colors.card, borderRadius: 14, padding: 14 }}
+            style={{ flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', borderRadius: 18, padding: 14 }}
           >
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.cardAlt, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: d.kind === 'Received' ? 'rgba(25,211,162,0.18)' : d.kind === 'Sent' ? 'rgba(155,92,255,0.22)' : 'rgba(59,167,255,0.18)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' }}>
               <Ionicons name={icon} size={20} color={item.ok ? colors.text : colors.danger} />
             </View>
             <View style={{ flex: 1 }}>
@@ -91,5 +94,6 @@ export default function Activity() {
         );
       }}
     />
+    </View>
   );
 }

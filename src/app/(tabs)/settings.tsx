@@ -135,6 +135,17 @@ export default function SettingsScreen() {
       <Card>
         <Label>Display</Label>
         <Row label="Hide tokens with zero balance" value={settings.hideZeroBalances} onChange={(v) => updateSettings({ hideZeroBalances: v })} />
+        <Row label="Hide amounts on the wallet screen" value={settings.hideBalances} onChange={(v) => updateSettings({ hideBalances: v })} />
+      </Card>
+
+      <Card>
+        <Label>Address book</Label>
+        <Body muted style={{ fontSize: 13 }}>
+          {(settings.contacts ?? []).length === 0
+            ? 'Save the addresses you send to often, so you never paste a wrong one.'
+            : `${settings.contacts.length} saved ${settings.contacts.length === 1 ? 'contact' : 'contacts'}.`}
+        </Body>
+        <Button title="Open address book" icon="people" variant="secondary" onPress={() => router.push('/contacts')} />
       </Card>
 
       <Card>

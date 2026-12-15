@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { WalletProvider, useWallet } from '../state/WalletContext';
 import { LockScreen } from '../components/LockScreen';
-import { colors } from '../components/theme';
+import { colors, glass } from '../components/theme';
 
 export default function RootLayout() {
   return (
@@ -19,10 +19,10 @@ export default function RootLayout() {
 }
 
 const header = {
-  headerStyle: { backgroundColor: colors.bg },
+  headerStyle: { backgroundColor: glass.bgTop },
   headerTintColor: colors.text,
   headerTitleStyle: { fontWeight: '700' as const },
-  contentStyle: { backgroundColor: colors.bg },
+  contentStyle: { backgroundColor: glass.bgTop },
   headerShadowVisible: false,
 };
 
@@ -52,6 +52,8 @@ function Navigation() {
           <Stack.Screen name="backup" options={{ title: 'Recovery phrase' }} />
           <Stack.Screen name="add-token" options={{ title: 'Add a token' }} />
           <Stack.Screen name="change-pin" options={{ title: 'Change PIN' }} />
+          <Stack.Screen name="token" options={{ title: 'Token' }} />
+          <Stack.Screen name="contacts" options={{ title: 'Address book' }} />
         </Stack.Protected>
       </Stack>
       {status === 'locked' && <LockScreen />}

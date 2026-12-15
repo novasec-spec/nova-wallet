@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useWallet, usePinEntry } from '../state/WalletContext';
 import { PinPad } from './PinPad';
 import { colors } from './theme';
+import { GlassBackground } from './glass';
 
 /** Covers the whole app until the PIN or fingerprint is given. */
 export function LockScreen() {
@@ -20,6 +21,7 @@ export function LockScreen() {
 
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.bg, zIndex: 100 }]}>
+      <GlassBackground />
       <SafeAreaView style={{ flex: 1, justifyContent: 'center' }}>
         <PinPad
           title="Wallet locked"

@@ -12,16 +12,21 @@ Your keys are made and kept on your phone. There is no server: the app talks str
 - **Send**: SOL or any token, by pasting or scanning an address (plain address or a `solana:` Solana Pay link). It opens the receiver's token account if they don't have one, shows the network fee and that extra cost before you confirm, and asks for your PIN or fingerprint to sign.
 - **Swap**: any token for any other through Jupiter, with the expected amount, the minimum you'll get, price impact warnings and slippage you can set. Mainnet only, because that's where Jupiter trades.
 - **Activity**: your recent transactions with links to Solana Explorer.
+- **Dollar values** (new in 1.1): on Mainnet each token shows its USD price, 24-hour change and value, with your total on the home card. Prices come from Jupiter's free Price API and refresh about once a minute.
+- **Token details** (new in 1.1): tap a token for its price, amount, decimals, address and program, an Explorer link, and Send, Receive and Swap buttons.
+- **Address book** (new in 1.1): save names for addresses you send to, pick them on the Send screen, and save a new address right after sending.
+- **Hide amounts** (new in 1.1): an eye button on the home card (or Settings) hides balances when someone is looking.
+- **Liquid glass look** (new in 1.1): glass cards, a glowing gradient balance card, round glass action buttons and a new app icon.
 - **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Mainnet shows a red "real money" warning everywhere it matters.
 
 ## How your keys are kept safe
 
 - The recovery phrase or private key is stored with `expo-secure-store`, which on Android encrypts it with a key held in the Android Keystore. It's set to `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so it never leaves the phone in a backup, and `allowBackup` is off.
-- The key is only read from storage at the moment you sign, after your PIN or fingerprint, and isn't kept in memory between signs.
+- The key is only read from storage at the moment you sign, after your PIN or fingerprint, and isn't kept in memory between signs. Since 1.1 the signing key worked out from your phrase is saved next to the phrase, under the same encryption, so sending doesn't redo that slow step every time.
 - The app never logs, uploads or sends the phrase or key anywhere. Only signed transactions leave the phone.
 - Screenshots and screen recording are blocked on the screens that show the phrase.
 - Before signing a swap that Jupiter built, the app checks that your wallet is the one signing it and simulates it, and stops if it would fail.
-- The PIN is stored as a salted PBKDF2-SHA256 hash, never as the PIN itself. Weak PINs like 123456 or 111111 are refused.
+- The PIN is stored as a salted PBKDF2-SHA256 hash, never as the PIN itself. Since 1.1 it uses 2,000 rounds instead of 60,000, so unlocking is near instant; the real guard is the lockout after wrong tries, since the hash sits in the same encrypted storage as the phrase. A PIN saved by 1.0 is checked the old slow way once, then saved the new way. Weak PINs like 123456 or 111111 are refused.
 
 **Write your recovery phrase on paper and keep it offline.** If you lose the phone and the phrase, nobody can get the coins back, including you.
 

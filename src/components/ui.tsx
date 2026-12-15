@@ -14,7 +14,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, space } from './theme';
+import { LinearGradient } from 'expo-linear-gradient';
+import { colors, glass, radius, space } from './theme';
+import { GlassBackground, GlassCard } from './glass';
 
 export type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -31,6 +33,7 @@ export function Screen({
 }) {
   return (
     <SafeAreaView style={styles.screen} edges={edges}>
+      <GlassBackground />
       {scroll ? (
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}>
           {children}
@@ -55,7 +58,7 @@ export function Label({ children }: { children: React.ReactNode }) {
 }
 
 export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+  return <GlassCard style={style}>{children}</GlassCard>;
 }
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
@@ -77,7 +80,7 @@ export function Button({
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const bg = { primary: colors.primary, secondary: colors.cardAlt, danger: colors.danger, ghost: 'transparent' }[variant];
+  const bg = { primary: colors.primary, secondary: 'rgba(255,255,255,0.10)', danger: colors.danger, ghost: 'transparent' }[variant];
   const fg = variant === 'ghost' ? colors.primary : '#fff';
   return (
     <Pressable
@@ -91,6 +94,14 @@ export function Button({
         style,
       ]}
     >
+      {variant === 'primary' && !disabled && (
+        <LinearGradient
+          colors={['#A46BFF', '#7A3EE0', '#3B7BFF']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius.md }]}
+        />
+      )}
       {loading ? (
         <ActivityIndicator color={fg} />
       ) : (
@@ -188,23 +199,23 @@ export function TokenAvatar({ symbol, size = 40 }: { symbol: string; size?: numb
 }
 
 export const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.bg },
+  screen: { flex: 1, backgroundColor: glass.bgTop },
   scroll: { padding: space(4), gap: space(3) },
   title: { color: colors.text, fontSize: 24, fontWeight: '800' },
   body: { color: colors.text, fontSize: 15, lineHeight: 22 },
   label: { color: colors.muted, fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.6 },
   card: { backgroundColor: colors.card, borderRadius: radius.md, padding: space(4), gap: space(2), borderWidth: 1, borderColor: colors.border },
-  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, paddingHorizontal: 18, borderRadius: radius.md },
+  button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, paddingHorizontal: 18, borderRadius: radius.md, overflow: 'hidden' },
   buttonText: { fontSize: 16, fontWeight: '700' },
   action: { alignItems: 'center', gap: 6, flex: 1 },
   actionIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  inputWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.cardAlt, borderRadius: radius.md, paddingHorizontal: space(3), borderWidth: 1, borderColor: colors.border },
+  inputWrap: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.07)', borderRadius: radius.md, paddingHorizontal: space(3), borderWidth: 1, borderColor: glass.border },
   input: { flex: 1, color: colors.text, fontSize: 16, paddingVertical: 12 },
   banner: { flexDirection: 'row', padding: space(3), borderRadius: radius.md },
   bannerTitle: { fontWeight: '700', fontSize: 15, marginBottom: 2 },
   bannerText: { color: colors.text, fontSize: 14, lineHeight: 20 },
-  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.cardAlt },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: glass.border, backgroundColor: 'rgba(255,255,255,0.08)' },
   kv: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 4 },
   kvKey: { color: colors.muted, fontSize: 14 },
   kvVal: { color: colors.text, fontSize: 14, flexShrink: 1, textAlign: 'right' },

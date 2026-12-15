@@ -17,6 +17,8 @@ const K = {
   attempts: 'nw.pinAttempts.v1',
   settings: 'nw.settings.v1',
   jupiterKey: 'nw.jupiterKey.v1',
+  /** The derived signing key (base58). Same protection as the phrase; saves re-deriving it on every send. */
+  signer: 'nw.signer.v1',
 };
 
 export interface Settings {
@@ -28,6 +30,15 @@ export interface Settings {
   slippageBps: number;
   hideZeroBalances: boolean;
   backedUp: boolean;
+  /** Hide amounts on the wallet screen (tap the eye to show them). */
+  hideBalances: boolean;
+  /** Saved people and places to send to. Addresses are the same on every network. */
+  contacts: Contact[];
+}
+
+export interface Contact {
+  name: string;
+  address: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -39,6 +50,8 @@ export const DEFAULT_SETTINGS: Settings = {
   slippageBps: 50,
   hideZeroBalances: false,
   backedUp: false,
+  hideBalances: false,
+  contacts: [],
 };
 
 async function getJson<T>(key: string): Promise<T | null> {
@@ -66,6 +79,10 @@ export const vault = {
   },
   /** Only call right before signing or showing the backup, after the PIN/fingerprint check. */
   loadSecret: () => getJson<WalletSecret>(K.secret),
+
+  /** Only call right before signing, after the PIN/fingerprint check. */
+  loadSigner: () => SecureStore.getItemAsync(K.signer, OPTS),
+  saveSigner: (secretKeyBase58: string) => SecureStore.setItemAsync(K.signer, secretKeyBase58, OPTS),
 
   getPin: () => getJson<PinRecord>(K.pin),
   setPin: (record: PinRecord) => setJson(K.pin, record),

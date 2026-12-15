@@ -1,24 +1,30 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Alert, Pressable, RefreshControl, Text, View } from 'react-native';
 import { router, useNavigation } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { ActionButton, Banner, Body, Button, Card, Label, Screen } from '../../components/ui';
+import { Banner, Body, Button, Card, Label, Screen } from '../../components/ui';
+import { GlassOrb, GlassPill, LiquidCard } from '../../components/glass';
 import { NetworkBadge } from '../../components/NetworkBadge';
 import { TokenRowView } from '../../components/TokenRow';
 import { colors } from '../../components/theme';
 import { useWallet } from '../../state/WalletContext';
 import { useBalances } from '../../state/useBalances';
+import { usePrices } from '../../state/usePrices';
 import { formatAmount } from '../../lib/amount';
 import { shortAddress } from '../../lib/tokens';
 import { friendlyError, requestAirdrop } from '../../lib/solana';
+import { formatChange, formatUsd, usdValue } from '../../lib/prices';
 
 export default function WalletHome() {
   const navigation = useNavigation();
-  const { publicKey, network, settings, connection, refresh } = useWallet();
+  const { publicKey, network, settings, connection, refresh, updateSettings } = useWallet();
   const { rows, loading, error, reload } = useBalances();
+  const prices = usePrices((rows ?? []).map((r) => r.mint));
   const [airdropping, setAirdropping] = useState(false);
   const [copied, setCopied] = useState(false);
+  const hidden = settings.hideBalances;
 
   React.useLayoutEffect(() => {
     navigation.setOptions({ headerRight: () => <NetworkBadge /> });
@@ -28,8 +34,25 @@ export default function WalletHome() {
   const sol = rows?.[0];
   const tokens = (rows ?? []).slice(1).filter((r) => !settings.hideZeroBalances || r.amount > 0n || r.custom);
 
+  // Total value and the weighted 24h change, from whatever has a price.
+  const totals = useMemo(() => {
+    let total = 0;
+    let before = 0;
+    let priced = 0;
+    for (const r of rows ?? []) {
+      const p = prices.get(r.mint);
+      const v = usdValue(r.amount, r.decimals, p);
+      if (v == null || !p) continue;
+      priced++;
+      total += v;
+      before += p.change24h != null ? v / (1 + p.change24h / 100) : v;
+    }
+    return { total, change: priced && before > 0 ? ((total - before) / before) * 100 : null, priced };
+  }, [rows, prices]);
+
   const copy = async () => {
     await Clipboard.setStringAsync(address);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -39,6 +62,7 @@ export default function WalletHome() {
     setAirdropping(true);
     try {
       await requestAirdrop(connection, publicKey, 1);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       refresh();
       Alert.alert('Test SOL received', `1 free ${network.id} SOL is in your wallet.`);
     } catch (e) {
@@ -51,6 +75,9 @@ export default function WalletHome() {
     }
   };
 
+  const solText = sol ? formatAmount(sol.amount, 9, 4) : loading ? '…' : '0';
+  const showUsd = network.isMainnet && totals.priced > 0;
+
   return (
     <Screen refreshControl={<RefreshControl refreshing={loading && !!rows} onRefresh={reload} tintColor={colors.primary} />}>
       {network.isMainnet && (
@@ -58,22 +85,60 @@ export default function WalletHome() {
           Sends and swaps here move real coins and cannot be undone.
         </Banner>
       )}
-      <Card style={{ alignItems: 'center', paddingVertical: 24 }}>
-        <Pressable onPress={copy} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={{ color: colors.muted, fontSize: 14 }}>{copied ? 'Address copied' : shortAddress(address, 6)}</Text>
-          <Ionicons name={copied ? 'checkmark' : 'copy-outline'} size={16} color={colors.muted} />
-        </Pressable>
-        <Text style={{ color: colors.text, fontSize: 38, fontWeight: '800', marginTop: 6 }}>
-          {sol ? formatAmount(sol.amount, 9, 4) : loading ? '…' : '0'} <Text style={{ fontSize: 22, color: colors.muted }}>SOL</Text>
-        </Text>
-        {!network.isMainnet && <Text style={{ color: colors.accent, fontSize: 13, marginTop: 4 }}>Test coins on {network.id}. No real value.</Text>}
-        <View style={{ flexDirection: 'row', marginTop: 20, alignSelf: 'stretch' }}>
-          <ActionButton icon="arrow-down" label="Receive" onPress={() => router.push('/receive')} />
-          <ActionButton icon="arrow-up" label="Send" onPress={() => router.push('/send')} />
-          <ActionButton icon="swap-horizontal" label="Swap" onPress={() => router.push('/swap')} />
-          {network.canAirdrop && <ActionButton icon="water" label={airdropping ? 'Asking…' : 'Airdrop'} disabled={airdropping} onPress={airdrop} />}
+
+      <LiquidCard>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <GlassPill onPress={copy}>
+            <Ionicons name={copied ? 'checkmark-circle' : 'copy-outline'} size={14} color="#fff" />
+            <Text style={{ color: '#fff', fontSize: 13, fontWeight: '600' }}>{copied ? 'Address copied' : shortAddress(address, 5)}</Text>
+          </GlassPill>
+          <Pressable
+            accessibilityLabel={hidden ? 'Show balances' : 'Hide balances'}
+            hitSlop={12}
+            onPress={() => updateSettings({ hideBalances: !hidden })}
+          >
+            <Ionicons name={hidden ? 'eye-off-outline' : 'eye-outline'} size={22} color="#fff" />
+          </Pressable>
         </View>
-      </Card>
+
+        <Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 13, fontWeight: '600', marginTop: 18 }}>
+          {showUsd ? 'Total balance' : 'SOL balance'}
+        </Text>
+        <Text style={{ color: '#fff', fontSize: 40, fontWeight: '800', letterSpacing: -0.5 }}>
+          {hidden ? '••••••' : showUsd ? formatUsd(totals.total) : solText}
+          {!showUsd && !hidden && <Text style={{ fontSize: 22, color: 'rgba(255,255,255,0.8)' }}> SOL</Text>}
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+          {showUsd && !hidden && (
+            <GlassPill>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{solText} SOL</Text>
+            </GlassPill>
+          )}
+          {showUsd && totals.change != null && (
+            <GlassPill>
+              <Ionicons name={totals.change >= 0 ? 'trending-up' : 'trending-down'} size={14} color="#fff" />
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{formatChange(totals.change)} today</Text>
+            </GlassPill>
+          )}
+          {!network.isMainnet && (
+            <GlassPill>
+              <Ionicons name="flask-outline" size={14} color="#fff" />
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Test coins on {network.id}</Text>
+            </GlassPill>
+          )}
+        </View>
+
+        <View style={{ flexDirection: 'row', marginTop: 22 }}>
+          <GlassOrb icon="arrow-down" label="Receive" onPress={() => router.push('/receive')} />
+          <GlassOrb icon="arrow-up" label="Send" onPress={() => router.push('/send')} />
+          <GlassOrb icon="swap-horizontal" label="Swap" onPress={() => router.push('/swap')} />
+          {network.canAirdrop ? (
+            <GlassOrb icon="water" label={airdropping ? 'Asking…' : 'Airdrop'} disabled={airdropping} onPress={airdrop} />
+          ) : (
+            <GlassOrb icon="scan" label="Scan" onPress={() => router.push('/scan')} />
+          )}
+        </View>
+      </LiquidCard>
 
       {!settings.backedUp && (
         <Banner kind="warn" title="Back up your recovery phrase">
@@ -85,9 +150,11 @@ export default function WalletHome() {
 
       <Card>
         <Label>Tokens</Label>
-        {sol && <TokenRowView row={sol} onPress={() => router.push({ pathname: '/send', params: { mint: 'SOL' } })} />}
+        {sol && (
+          <TokenRowView row={sol} price={prices.get(sol.mint)} hidden={hidden} onPress={() => router.push({ pathname: '/token', params: { mint: 'SOL' } })} />
+        )}
         {tokens.map((t) => (
-          <TokenRowView key={t.mint} row={t} onPress={() => router.push({ pathname: '/send', params: { mint: t.mint } })} />
+          <TokenRowView key={t.mint} row={t} price={prices.get(t.mint)} hidden={hidden} onPress={() => router.push({ pathname: '/token', params: { mint: t.mint } })} />
         ))}
         {rows && tokens.length === 0 && <Body muted style={{ fontSize: 14 }}>No other tokens yet. Tokens you receive show up here.</Body>}
         <Button title="Add a token by its address" icon="add" variant="ghost" onPress={() => router.push('/add-token')} />

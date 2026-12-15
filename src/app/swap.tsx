@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, View } from 'react-native';
 import { router } from 'expo-router';
+import * as Haptics from 'expo-haptics';
 import { Banner, Body, Button, Card, KeyValue, Label, Screen, Title, Input } from '../components/ui';
 import { TokenPicker, TokenSelect } from '../components/TokenPicker';
 import { colors } from '../components/theme';
@@ -122,6 +123,7 @@ export default function Swap() {
         executeSwap({ connection, quote, signer, apiKey: jupiterKey ?? undefined }),
       );
       if (sig) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         setDoneSig(sig);
         refresh();
       }

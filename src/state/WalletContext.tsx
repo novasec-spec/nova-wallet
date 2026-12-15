@@ -2,13 +2,15 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { vault, DEFAULT_SETTINGS, Settings } from '../lib/vault';
-import { hashPin, lockoutMs, verifyPin } from '../lib/pin';
+import { hashPin, lockoutMs, needsUpgrade, verifyPin } from '../lib/pin';
 import { keypairFromSecret, WalletSecret } from '../lib/keys';
 import { NETWORKS, NetworkInfo } from '../lib/networks';
 import { makeConnection } from '../lib/solana';
 import { PinPad } from '../components/PinPad';
 import { colors } from '../components/theme';
+import { GlassBackground } from '../components/glass';
 
 type Status = 'loading' | 'empty' | 'locked' | 'ready';
 
@@ -104,6 +106,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     const ok = await verifyPin(pin, record);
     if (ok) {
       await vault.setAttempts({ count: 0, last: 0 });
+      // One-time move from the old slow PIN hash to the fast one.
+      if (needsUpgrade(record)) await vault.setPin(await hashPin(pin));
       return { ok: true, waitMs: 0 };
     }
     const next = { count: attempts.count + 1, last: Date.now() };
@@ -139,10 +143,24 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const withSigner = useCallback(
     async <T,>(reason: string, fn: (signer: Keypair) => Promise<T>): Promise<T | null> => {
       if (!(await confirmIdentity(reason))) return null;
-      const secret = await vault.loadSecret();
-      if (!secret) throw new Error('No wallet key found on this phone.');
-      const signer = keypairFromSecret(secret);
-      if (publicKey && !signer.publicKey.equals(publicKey)) throw new Error('Stored key does not match this wallet. Stopped.');
+      let signer: Keypair | null = null;
+      const cached = await vault.loadSigner();
+      if (cached) {
+        try {
+          const kp = Keypair.fromSecretKey(bs58.decode(cached));
+          if (!publicKey || kp.publicKey.equals(publicKey)) signer = kp;
+        } catch {
+          signer = null;
+        }
+      }
+      if (!signer) {
+        // Deriving from the phrase is slow in pure JS, so do it once and keep the result in secure storage.
+        const secret = await vault.loadSecret();
+        if (!secret) throw new Error('No wallet key found on this phone.');
+        signer = keypairFromSecret(secret);
+        if (publicKey && !signer.publicKey.equals(publicKey)) throw new Error('Stored key does not match this wallet. Stopped.');
+        await vault.saveSigner(bs58.encode(signer.secretKey));
+      }
       // The key lives only in this call's memory; it is never stored or sent anywhere.
       return fn(signer);
     },
@@ -156,8 +174,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   const setupWallet = useCallback(
     async (secret: WalletSecret, pin: string, opts: { biometrics: boolean; backedUp: boolean }) => {
-      const pk = keypairFromSecret(secret).publicKey;
+      const kp = keypairFromSecret(secret);
+      const pk = kp.publicKey;
       await vault.saveWallet(secret, pk.toBase58());
+      await vault.saveSigner(bs58.encode(kp.secretKey));
       await vault.setPin(await hashPin(pin));
       await vault.setAttempts({ count: 0, last: 0 });
       await updateSettings({ biometrics: opts.biometrics, backedUp: opts.backedUp });
@@ -237,6 +257,8 @@ export function usePinEntry(checkPin: WalletCtx['checkPin'], onOk: () => void) {
   const [resetKey, setResetKey] = useState(0);
   const submit = async (pin: string) => {
     setBusy(true);
+    // Let the spinner draw before the hash work starts.
+    await new Promise((r) => setTimeout(r, 16));
     const r = await checkPin(pin);
     setBusy(false);
     if (r.ok) {
@@ -276,6 +298,7 @@ function AuthModal({
   return (
     <Modal visible={!!request} animationType="slide" onRequestClose={() => onDone(false)}>
       <View style={st.modal}>
+        <GlassBackground />
         <PinPad
           title="Confirm it's you"
           subtitle={request?.reason}
