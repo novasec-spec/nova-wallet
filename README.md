@@ -25,6 +25,7 @@ Your keys are made and kept on your phone. There is no server: the app talks str
 - **Live token pages** (new in 1.3): tap any token for a live price chart (1H, 1D, 1W, 1M, 1Y; drag your finger along it to read any point), market cap, FDV, liquidity, 24h volume, holders, circulating and total supply, how long it has traded, buys and sells and traders over 5m/1h/6h/24h, safety checks (verified, mint and freeze authority, top 10 holders' share, organic score), and its website, X and Telegram links. Price and stats refresh every 15 seconds and the chart every minute while the page is open. Data comes from Jupiter's token API, with GeckoTerminal for price history and as a backup.
 - **Live balances** (new in 1.3): while the wallet is open and unlocked it listens for changes to your address and token accounts and updates within a second or two of coins arriving, with a 30-second refresh as a backup. A green "Live" pill shows on the balance card.
 - **Search, trending and watchlist** (new in 1.3): the Market tab searches every Solana token by name or symbol (verified ones first), shows the top 20 trending tokens over 1h, 6h or 24h, and a watchlist of tokens you star on their page.
+- **DexScreener-style trading view** (new in 1.4): every token page shows its main trading pair from DexScreener: live price in USD and SOL, 5m/1h/6h/24h price change, 24h volume, market cap, FDV, liquidity in dollars plus how much of the token and SOL sit in the pool, 24h buys and sells, and the pair's age, with a link to the pair on DexScreener. The chart switches between a line and green and red candlesticks (touch a candle for open, high, low and close) and has a 4H range. A Recent trades list shows the latest buys and sells with size, price and wallet; tap one to see it on the explorer. The pair updates every 10 seconds, trades every 15 and the chart every 30, with no pulling to refresh.
 - **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Since 1.2 there are no extra "real money" banners on Mainnet; every send and swap still shows a review screen and asks for your PIN or fingerprint before it signs.
 
 ## How your keys are kept safe
@@ -103,6 +104,16 @@ Expo Go may not include every native module this app uses, so a development buil
 4. Add the Devnet USDC token (`4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`, get some from https://faucet.circle.com) and try a token send.
 5. Only switch to Mainnet in Settings once all of that works the way you expect.
 
+## Where the live market data comes from
+
+All free, no sign-up or key needed:
+
+- **DexScreener API** (`api.dexscreener.com/token-pairs/v1/solana/<mint>`, about 300 calls a minute): price, liquidity, volume, price change and buy/sell counts for the token's pools.
+- **GeckoTerminal API** (`api.geckoterminal.com`, about 30 calls a minute): candles (OHLCV) for the chart and the recent trades list.
+- **Jupiter Tokens API** (`lite-api.jup.ag/tokens/v2`, or `api.jup.ag` with your key): holders, supply, safety checks, links, search and trending.
+
+The app only reads from these; nothing about your wallet is sent to them except the token address you're looking at.
+
 ## Swaps and the Jupiter API key
 
 Swaps use Jupiter. Without a key the app uses Jupiter's keyless `lite-api.jup.ag` service, which Jupiter says it's phasing out. Get a free API key at https://developers.jup.ag/portal and paste it in **Settings → Jupiter API key**. The app then uses Jupiter's Swap API V2. The key is kept in secure storage too.
@@ -126,7 +137,7 @@ The default RPC URLs are Solana's public ones. They're rate-limited and the Main
 - phrase and private-key import, including refusing a tampered key;
 - amount parsing and formatting, PIN rules, address and QR parsing;
 - the real send and swap-check code running against [LiteSVM](https://github.com/LiteSVM/litesvm), a local Solana runtime: SOL sends, the rent minimum for new addresses, SPL Token and Token-2022 sends that open the receiver's token account, refusing a token account for a different token, and refusing a swap transaction that isn't yours;
-- market data parsing with saved samples of Jupiter and GeckoTerminal replies: stats, links (only https is kept), price history order, picking the biggest pool, search order and number formatting. The live APIs themselves are only reached from the app.
+- market data parsing with saved samples of Jupiter, GeckoTerminal and DexScreener replies: stats, pairs (either side), trades, candles, links (only https is kept), price history order, picking the biggest pool, search order and number formatting. The live APIs themselves are only reached from the app.
 
 ## Project layout
 

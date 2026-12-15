@@ -1,20 +1,28 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { PanResponder, View } from 'react-native';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import type { ChartPoint } from '../lib/market';
+import { colors } from './theme';
 
-/** Line chart with a soft glow under it. Drag a finger across to read any point. */
+export type ChartMode = 'line' | 'candles';
+
+/**
+ * Line chart with a soft glow under it, or green and red candles. Drag a finger across to read any point.
+ * Candles need open, high and low on the points; any point without them is drawn as a flat tick.
+ */
 export function PriceChart({
   points,
   color,
   height = 200,
   onScrub,
+  mode = 'line',
 }: {
   points: ChartPoint[];
   color: string;
   height?: number;
   onScrub?: (p: ChartPoint | null) => void;
+  mode?: ChartMode;
 }) {
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState<number | null>(null);
@@ -29,18 +37,45 @@ export function PriceChart({
       min = Math.min(min, p.price);
       max = Math.max(max, p.price);
     }
+    if (mode === 'candles') {
+      for (const p of points) {
+        min = Math.min(min, p.low ?? p.price);
+        max = Math.max(max, p.high ?? p.price);
+      }
+    }
     const span = max - min || max || 1;
-    const x = (i: number) => (i / (points.length - 1)) * width;
+    const n = points.length;
+    const x = mode === 'candles' ? (i: number) => ((i + 0.5) / n) * width : (i: number) => (i / (n - 1)) * width;
     const y = (v: number) => pad + (1 - (v - min) / span) * (height - pad * 2);
     let line = '';
     points.forEach((p, i) => (line += `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.price).toFixed(1)}`));
     const area = `${line}L${width},${height}L0,${height}Z`;
-    return { line, area, x, y };
-  }, [points, width, height]);
+    const slot = width / n;
+    const body = Math.max(1, Math.min(14, slot * 0.7));
+    const candles =
+      mode === 'candles'
+        ? points.map((p, i) => {
+            const open = p.open ?? p.price;
+            const top = y(Math.max(open, p.price));
+            const bottom = y(Math.min(open, p.price));
+            return {
+              cx: x(i),
+              wickTop: y(p.high ?? Math.max(open, p.price)),
+              wickBottom: y(p.low ?? Math.min(open, p.price)),
+              top,
+              h: Math.max(1, bottom - top),
+              up: p.price >= open,
+            };
+          })
+        : [];
+    return { line, area, x, y, candles, body };
+  }, [points, width, height, mode]);
 
   const pick = (px: number) => {
     if (!geo) return;
-    const i = Math.max(0, Math.min(points.length - 1, Math.round((px / width) * (points.length - 1))));
+    const n = points.length;
+    const raw = mode === 'candles' ? Math.floor((px / width) * n) : Math.round((px / width) * (n - 1));
+    const i = Math.max(0, Math.min(n - 1, raw));
     if (i !== last.current) {
       last.current = i;
       Haptics.selectionAsync().catch(() => {});
@@ -66,7 +101,7 @@ export function PriceChart({
         onPanResponderTerminate: end,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [geo, points, width],
+    [geo, points, width, mode],
   );
 
   return (
@@ -79,15 +114,29 @@ export function PriceChart({
               <Stop offset="1" stopColor={color} stopOpacity={0} />
             </LinearGradient>
           </Defs>
-          <Path d={geo.area} fill="url(#glow)" />
-          <Path d={geo.line} stroke={color} strokeWidth={2.2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-          {active != null && (
+          {mode === 'line' && <Path d={geo.area} fill="url(#glow)" />}
+          {mode === 'line' && <Path d={geo.line} stroke={color} strokeWidth={2.2} fill="none" strokeLinejoin="round" strokeLinecap="round" />}
+          {mode === 'candles' &&
+            geo.candles.map((c, i) => {
+              const fill = c.up ? colors.accent : colors.danger;
+              const dim = active != null && active !== i ? 0.45 : 1;
+              return (
+                <React.Fragment key={i}>
+                  <Line x1={c.cx} x2={c.cx} y1={c.wickTop} y2={c.wickBottom} stroke={fill} strokeWidth={1} opacity={dim} />
+                  <Rect x={c.cx - geo.body / 2} y={c.top} width={geo.body} height={c.h} fill={fill} opacity={dim} rx={geo.body > 4 ? 1 : 0} />
+                </React.Fragment>
+              );
+            })}
+          {mode === 'candles' && active != null && (
+            <Line x1={geo.x(active)} x2={geo.x(active)} y1={0} y2={height} stroke="rgba(255,255,255,0.35)" strokeDasharray="4,4" />
+          )}
+          {mode === 'line' && active != null && (
             <>
               <Line x1={geo.x(active)} x2={geo.x(active)} y1={0} y2={height} stroke="rgba(255,255,255,0.35)" strokeDasharray="4,4" />
               <Circle cx={geo.x(active)} cy={geo.y(points[active].price)} r={6} fill={color} stroke="#fff" strokeWidth={2} />
             </>
           )}
-          {active == null && (
+          {mode === 'line' && active == null && (
             <Circle cx={geo.x(points.length - 1)} cy={geo.y(points[points.length - 1].price)} r={4} fill={color} />
           )}
         </Svg>

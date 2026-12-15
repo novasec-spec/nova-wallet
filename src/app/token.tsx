@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { Body, Button, Card, Chip, KeyValue, Label, Screen, TokenAvatar } from '../components/ui';
 import { GlassOrb, GlassPill, LiquidCard } from '../components/glass';
-import { PriceChart } from '../components/PriceChart';
+import { ChartMode, PriceChart } from '../components/PriceChart';
 import { colors } from '../components/theme';
 import { useWallet } from '../state/WalletContext';
 import { useBalances } from '../state/useBalances';
@@ -17,7 +17,13 @@ import {
   CHART_RANGES,
   ChartPoint,
   ChartRange,
+  DEX_WINDOWS,
+  DexPair,
   fetchChart,
+  fetchDexPair,
+  fetchTrades,
+  formatAgo,
+  Trade,
   fetchTokenStats,
   formatAge,
   formatCompact,
@@ -26,17 +32,18 @@ import {
   rangeChange,
   TokenStats,
 } from '../lib/market';
-import { explorerAddressUrl } from '../lib/networks';
+import { explorerAddressUrl, explorerTxUrl } from '../lib/networks';
 import { isFeatured, knownToken, NATIVE_SOL, shortAddress } from '../lib/tokens';
 import type { TokenRow } from '../state/useBalances';
 
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const PERIODS = ['5m', '1h', '6h', '24h'] as const;
-const RANGE_LABEL: Record<ChartRange, string> = { '1H': 'past hour', '1D': 'past day', '1W': 'past week', '1M': 'past month', '1Y': 'past year' };
+const DEX_LABEL = { m5: '5m', h1: '1h', h6: '6h', h24: '24h' } as const;
+const RANGE_LABEL: Record<ChartRange, string> = { '1H': 'past hour', '4H': 'past 4 hours', '1D': 'past day', '1W': 'past week', '1M': 'past month', '1Y': 'past year' };
 
 function timeLabel(t: number, range: ChartRange) {
   const d = new Date(t * 1000);
-  if (range === '1H' || range === '1D') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (range === '1H' || range === '4H' || range === '1D') return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (range === '1W') return d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: range === '1Y' ? 'numeric' : undefined });
 }
@@ -66,6 +73,11 @@ export default function TokenDetail() {
   const [scrub, setScrub] = useState<ChartPoint | null>(null);
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>('24h');
   const [copied, setCopied] = useState(false);
+  const [dex, setDex] = useState<DexPair | null>(null);
+  const [trades, setTrades] = useState<Trade[] | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const pool = useRef<string | null>(null);
+  const mode: ChartMode = settings.chartMode ?? 'line';
   const hidden = settings.hideBalances;
   const live = network.isMainnet;
 
@@ -89,28 +101,57 @@ export default function TokenDetail() {
     },
     [mint, jupiterKey, live],
   );
+  // DexScreener pair: price, liquidity, volume and buy/sell counts, every 10 seconds.
+  // Its pool is also used for the chart and the trade list, so all three show the same market.
+  const loadDex = useCallback(
+    async (force = false) => {
+      if (!live) return;
+      const d = await fetchDexPair(mint, force);
+      if (d) pool.current = d.pairAddress;
+      setDex(d);
+    },
+    [mint, live],
+  );
+  const loadTrades = useCallback(
+    async (force = false) => {
+      if (!live) return;
+      setTrades(await fetchTrades(mint, force, pool.current));
+      setNow(Date.now());
+    },
+    [mint, live],
+  );
   const loadChart = useCallback(
     async (force = false) => {
       if (!live) return;
       setChartLoading(true);
-      setPoints(await fetchChart(mint, range, force));
+      setPoints(await fetchChart(mint, range, force, pool.current));
       setChartLoading(false);
     },
     [mint, range, live],
   );
   useEffect(() => {
-    loadChart();
-  }, [loadChart]);
+    // The pair comes first so the chart and trades use DexScreener's main pool when it has one.
+    loadDex().finally(() => {
+      loadChart();
+      loadTrades();
+    });
+  }, [loadDex, loadChart, loadTrades]);
   useFocusEffect(
     useCallback(() => {
       loadStats();
       const a = setInterval(() => loadStats(true), 15_000);
-      const b = setInterval(() => loadChart(true), 60_000);
+      const b = setInterval(() => loadChart(true), 30_000);
+      const c = setInterval(() => loadDex(true), 10_000);
+      const d = setInterval(() => loadTrades(true), 15_000);
+      const e = setInterval(() => setNow(Date.now()), 5_000);
       return () => {
         clearInterval(a);
         clearInterval(b);
+        clearInterval(c);
+        clearInterval(d);
+        clearInterval(e);
       };
-    }, [loadStats, loadChart]),
+    }, [loadStats, loadChart, loadDex, loadTrades]),
   );
 
   React.useLayoutEffect(() => {
@@ -140,7 +181,7 @@ export default function TokenDetail() {
 
   const change = useMemo(() => rangeChange(points), [points]);
 
-  if (!row && !stats) {
+  if (!row && !stats && !dex) {
     return (
       <Screen>
         {live && !statsLoaded ? (
@@ -153,11 +194,11 @@ export default function TokenDetail() {
   }
 
   const isSol = mint === NATIVE_SOL;
-  const symbol = row?.symbol ?? stats?.symbol ?? shortAddress(mint);
+  const symbol = row?.symbol ?? stats?.symbol ?? dex?.symbol ?? shortAddress(mint);
   const name = row?.name ?? stats?.name ?? 'Token';
   const icon = row?.icon ?? stats?.icon;
   const amount = row?.amount ?? 0n;
-  const livePrice = stats?.price ?? price?.usd ?? null;
+  const livePrice = dex?.priceUsd ?? stats?.price ?? price?.usd ?? null;
   const value = row ? usdValue(row.amount, row.decimals, livePrice != null ? { usd: livePrice, change24h: null } : undefined) : null;
   const shownPrice = scrub ? scrub.price : livePrice;
   const shownChange = scrub && points.length ? ((scrub.price - points[0].price) / points[0].price) * 100 : change ?? price?.change24h ?? null;
@@ -256,13 +297,40 @@ export default function TokenDetail() {
 
       {live && (
         <Card>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>
+              {scrub?.open != null && mode === 'candles'
+                ? `O ${formatPrice(scrub.open)}  H ${formatPrice(scrub.high)}  L ${formatPrice(scrub.low)}  C ${formatPrice(scrub.price)}`
+                : 'Updates by itself'}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {(['line', 'candles'] as ChartMode[]).map((m) => (
+                <Pressable
+                  key={m}
+                  accessibilityLabel={m === 'line' ? 'Line chart' : 'Candlestick chart'}
+                  hitSlop={6}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    updateSettings({ chartMode: m });
+                  }}
+                  style={{
+                    padding: 6,
+                    borderRadius: 10,
+                    backgroundColor: mode === m ? colors.cardAlt : 'transparent',
+                  }}
+                >
+                  <Ionicons name={m === 'line' ? 'analytics-outline' : 'bar-chart-outline'} size={18} color={mode === m ? colors.text : colors.muted} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
           <View style={{ marginHorizontal: -4 }}>
             {chartLoading && points.length === 0 ? (
               <View style={{ height: 200, alignItems: 'center', justifyContent: 'center' }}>
                 <ActivityIndicator color={colors.primary} />
               </View>
             ) : points.length > 1 ? (
-              <PriceChart points={points} color={lineColor} onScrub={setScrub} />
+              <PriceChart points={points} color={lineColor} onScrub={setScrub} mode={mode} />
             ) : (
               <View style={{ height: 120, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                 <Ionicons name="analytics-outline" size={28} color={colors.muted} />
@@ -288,6 +356,93 @@ export default function TokenDetail() {
         <Body muted style={{ fontSize: 13 }}>
           One of your own tokens. It always shows in your wallet on Mainnet. Buying and selling works once it has a market that Jupiter can trade.
         </Body>
+      )}
+
+      {live && dex && (
+        <Card>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Label>
+              {(dex.symbol ?? symbol) + '/' + (dex.otherSymbol ?? '?')} on {dex.dexId}
+            </Label>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.accent }} />
+              <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>LIVE</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {DEX_WINDOWS.map((w) => {
+              const c = dex.change[w];
+              const tint = c == null ? colors.muted : c >= 0 ? colors.accent : colors.danger;
+              return (
+                <View key={w} style={{ flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 12, backgroundColor: colors.cardAlt }}>
+                  <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>{DEX_LABEL[w]}</Text>
+                  <Text style={{ color: tint, fontSize: 13, fontWeight: '800' }}>{c != null ? formatChange(c) : '–'}</Text>
+                </View>
+              );
+            })}
+          </View>
+          <KeyValue k="Price" v={formatPrice(dex.priceUsd)} strong />
+          {dex.priceInOther != null && (
+            <KeyValue k={`Price in ${dex.otherSymbol ?? 'SOL'}`} v={`${dex.priceInOther.toPrecision(4)} ${dex.otherSymbol ?? ''}`} />
+          )}
+          <KeyValue k="24h volume" v={formatCompactUsd(dex.volume.h24)} />
+          <KeyValue k="Market cap" v={formatCompactUsd(dex.marketCap)} />
+          <KeyValue k="FDV" v={formatCompactUsd(dex.fdv)} />
+          <KeyValue k="Liquidity" v={formatCompactUsd(dex.liquidityUsd)} strong />
+          {dex.liquidityToken != null && <KeyValue k={`Pooled ${dex.symbol ?? symbol}`} v={formatCompact(dex.liquidityToken)} />}
+          {dex.liquidityOther != null && <KeyValue k={`Pooled ${dex.otherSymbol ?? 'SOL'}`} v={formatCompact(dex.liquidityOther)} />}
+          {dex.txns.h24 && (
+            <>
+              <KeyValue k="24h buys / sells" v={`${dex.txns.h24.buys.toLocaleString('en-US')} / ${dex.txns.h24.sells.toLocaleString('en-US')}`} />
+              {dex.txns.h24.buys + dex.txns.h24.sells > 0 && (
+                <View style={{ flexDirection: 'row', height: 8, borderRadius: 4, overflow: 'hidden', marginTop: 2 }}>
+                  <View style={{ flex: dex.txns.h24.buys, backgroundColor: colors.accent }} />
+                  <View style={{ flex: dex.txns.h24.sells, backgroundColor: colors.danger }} />
+                </View>
+              )}
+            </>
+          )}
+          {dex.createdAt != null && <KeyValue k="Pair created" v={`${formatAge(new Date(dex.createdAt).toISOString())} ago`.replace('today ago', 'today')} />}
+          {dex.pairCount > 1 && <KeyValue k="Pools found" v={String(dex.pairCount)} />}
+          {dex.url && <Button title="Open on DexScreener" icon="open-outline" variant="ghost" onPress={() => open(dex.url)} />}
+        </Card>
+      )}
+
+      {live && trades && (
+        <Card>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Label>Recent trades</Label>
+            <Text style={{ color: colors.muted, fontSize: 11 }}>Updates every 15s</Text>
+          </View>
+          {trades.length === 0 ? (
+            <Body muted style={{ fontSize: 13 }}>No trades in the past day, or this token has no pool yet.</Body>
+          ) : (
+            trades.slice(0, 25).map((t, i) => {
+              const buyT = t.kind === 'buy';
+              const tint = buyT ? colors.accent : colors.danger;
+              return (
+                <Pressable
+                  key={`${t.tx}-${i}`}
+                  onPress={() => Linking.openURL(explorerTxUrl(t.tx, network.id))}
+                  style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 }, pressed && { opacity: 0.6 }]}
+                >
+                  <Ionicons name={buyT ? 'arrow-up-circle' : 'arrow-down-circle'} size={22} color={tint} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: tint, fontWeight: '800', fontSize: 14 }}>
+                      {buyT ? 'Buy' : 'Sell'} {t.usd != null ? formatUsd(t.usd) : ''}
+                    </Text>
+                    <Text style={{ color: colors.muted, fontSize: 12 }} numberOfLines={1}>
+                      {t.tokenAmount != null ? `${formatCompact(t.tokenAmount)} ${symbol}` : ''}
+                      {t.priceUsd != null ? ` at ${formatPrice(t.priceUsd)}` : ''}
+                      {t.wallet ? ` · ${shortAddress(t.wallet, 4)}` : ''}
+                    </Text>
+                  </View>
+                  <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>{formatAgo(t.time, now)}</Text>
+                </Pressable>
+              );
+            })
+          )}
+        </Card>
       )}
 
       {live && stats && (
@@ -384,7 +539,7 @@ export default function TokenDetail() {
       </Card>
       {!live && <Body muted style={{ fontSize: 13 }}>Prices, charts and stats show on Mainnet only. Coins on {network.id} are for testing.</Body>}
       <View style={{ height: 12 }} />
-      {live && <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>Data from Jupiter and GeckoTerminal. It can lag the market a little.</Text>}
+      {live && <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>Data from DexScreener, Jupiter and GeckoTerminal, all free. It can lag the market by a few seconds.</Text>}
     </Screen>
   );
 }

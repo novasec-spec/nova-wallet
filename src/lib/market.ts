@@ -199,12 +199,13 @@ export async function fetchTrending(interval: '5m' | '1h' | '6h' | '24h' = '24h'
 
 // ---------- Price history ----------
 
-export type ChartRange = '1H' | '1D' | '1W' | '1M' | '1Y';
-export const CHART_RANGES: ChartRange[] = ['1H', '1D', '1W', '1M', '1Y'];
+export type ChartRange = '1H' | '4H' | '1D' | '1W' | '1M' | '1Y';
+export const CHART_RANGES: ChartRange[] = ['1H', '4H', '1D', '1W', '1M', '1Y'];
 
 /** GeckoTerminal candle size and count for each range. */
 export const RANGE_QUERY: Record<ChartRange, { timeframe: 'minute' | 'hour' | 'day'; aggregate: number; limit: number }> = {
   '1H': { timeframe: 'minute', aggregate: 1, limit: 60 },
+  '4H': { timeframe: 'minute', aggregate: 5, limit: 48 },
   '1D': { timeframe: 'minute', aggregate: 15, limit: 96 },
   '1W': { timeframe: 'hour', aggregate: 1, limit: 168 },
   '1M': { timeframe: 'hour', aggregate: 4, limit: 180 },
@@ -215,6 +216,9 @@ export interface ChartPoint {
   t: number; // unix seconds
   price: number; // close, USD
   volume: number;
+  open?: number; // candle open, high and low, when the source has them
+  high?: number;
+  low?: number;
 }
 
 /** Turns GeckoTerminal's ohlcv_list (newest first) into points, oldest first. Exported for tests. */
@@ -227,7 +231,16 @@ export function parseOhlcv(json: any): ChartPoint[] {
     const t = num(row[0]);
     const close = num(row[4]);
     if (t == null || close == null || close <= 0) continue;
-    out.push({ t, price: close, volume: num(row[5]) ?? 0 });
+    const point: ChartPoint = { t, price: close, volume: num(row[5]) ?? 0 };
+    const o = num(row[1]);
+    const h = num(row[2]);
+    const l = num(row[3]);
+    if (o != null && h != null && l != null && o > 0 && l > 0 && h >= l) {
+      point.open = o;
+      point.high = Math.max(h, o, close);
+      point.low = Math.min(l, o, close);
+    }
+    out.push(point);
   }
   return out.sort((a, b) => a.t - b.t);
 }
@@ -248,19 +261,34 @@ export function pickBiggestPool(json: any): string | null {
 const poolCache = new Map<string, string | null>();
 const chartCache = new Map<string, { at: number; points: ChartPoint[] }>();
 
-export async function fetchChart(mint: string, range: ChartRange, force = false): Promise<ChartPoint[]> {
+/** The token's main pool: the one DexScreener names, else GeckoTerminal's biggest. */
+export async function findPool(mint: string, hint?: string | null): Promise<string | null> {
+  const id = toMarketMint(mint);
+  if (hint) {
+    poolCache.set(id, hint);
+    return hint;
+  }
+  let pool = poolCache.get(id);
+  if (pool === undefined) {
+    try {
+      const res = await fetchWithTimeout(`${GECKO}/tokens/${id}/pools?page=1`, 8000, geckoInit);
+      pool = res.ok ? pickBiggestPool(await res.json()) : null;
+    } catch {
+      pool = null;
+    }
+    if (pool) poolCache.set(id, pool);
+  }
+  return pool ?? null;
+}
+
+export async function fetchChart(mint: string, range: ChartRange, force = false, poolHint?: string | null): Promise<ChartPoint[]> {
   const id = toMarketMint(mint);
   const key = `${id}:${range}`;
   const hit = chartCache.get(key);
-  const ttl = range === '1H' ? 30_000 : 60_000;
+  const ttl = range === '1H' || range === '4H' ? 30_000 : 60_000;
   if (!force && hit && Date.now() - hit.at < ttl) return hit.points;
   try {
-    let pool = poolCache.get(id);
-    if (pool === undefined) {
-      const res = await fetchWithTimeout(`${GECKO}/tokens/${id}/pools?page=1`, 8000, geckoInit);
-      pool = res.ok ? pickBiggestPool(await res.json()) : null;
-      if (pool) poolCache.set(id, pool);
-    }
+    const pool = await findPool(id, poolHint);
     if (!pool) return [];
     const q = RANGE_QUERY[range];
     const url = `${GECKO}/pools/${pool}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=${id}`;
@@ -272,6 +300,180 @@ export async function fetchChart(mint: string, range: ChartRange, force = false)
   } catch {
     return hit?.points ?? [];
   }
+}
+
+// ---------- DexScreener: the token's main trading pair ----------
+
+const DEX = 'https://api.dexscreener.com';
+type Window = 'm5' | 'h1' | 'h6' | 'h24';
+export const DEX_WINDOWS: Window[] = ['m5', 'h1', 'h6', 'h24'];
+
+export interface DexPair {
+  pairAddress: string;
+  dexId: string;
+  url?: string; // dexscreener.com page
+  symbol?: string; // the token's symbol
+  otherSymbol?: string; // what it trades against, usually SOL
+  priceUsd: number | null;
+  priceInOther: number | null; // price in SOL (or the other side)
+  change: Partial<Record<Window, number | null>>;
+  volume: Partial<Record<Window, number | null>>;
+  txns: Partial<Record<Window, { buys: number; sells: number }>>;
+  liquidityUsd: number | null;
+  liquidityToken: number | null; // amount of the token in the pool
+  liquidityOther: number | null; // amount of SOL (or the other side) in the pool
+  marketCap: number | null;
+  fdv: number | null;
+  createdAt: number | null; // ms
+  pairCount: number; // how many pools DexScreener knows for this token
+}
+
+/**
+ * Picks the token's pair with the most liquidity from DexScreener's /token-pairs reply.
+ * Works when the token is either side of the pair. Exported for tests.
+ */
+export function parseDexPairs(json: any, mint: string): DexPair | null {
+  const list = Array.isArray(json) ? json : Array.isArray(json?.pairs) ? json.pairs : [];
+  const id = toMarketMint(mint);
+  let best: { p: any; flipped: boolean; liq: number } | null = null;
+  let count = 0;
+  for (const p of list) {
+    if (!p || p.chainId !== 'solana' || typeof p.pairAddress !== 'string') continue;
+    const flipped = p.quoteToken?.address === id;
+    if (!flipped && p.baseToken?.address !== id) continue;
+    count++;
+    const liq = num(p.liquidity?.usd) ?? 0;
+    if (!best || liq > best.liq) best = { p, flipped, liq };
+  }
+  if (!best) return null;
+  const { p, flipped } = best;
+  const base = num(p.priceUsd);
+  const native = num(p.priceNative);
+  const win = (o: any) => {
+    const out: Partial<Record<Window, number | null>> = {};
+    for (const w of DEX_WINDOWS) if (o && w in o) out[w] = num(o[w]);
+    return out;
+  };
+  const txns: Partial<Record<Window, { buys: number; sells: number }>> = {};
+  for (const w of DEX_WINDOWS) {
+    const t = p.txns?.[w];
+    if (t) {
+      const b = num(t.buys) ?? 0;
+      const s = num(t.sells) ?? 0;
+      // When the token is the quote side, someone buying the base is selling our token.
+      txns[w] = flipped ? { buys: s, sells: b } : { buys: b, sells: s };
+    }
+  }
+  const url = str(p.url);
+  return {
+    pairAddress: p.pairAddress,
+    dexId: str(p.dexId) ?? 'dex',
+    url: url && /^https:\/\/(www\.)?dexscreener\.com\//i.test(url) ? url : undefined,
+    symbol: str(flipped ? p.quoteToken?.symbol : p.baseToken?.symbol),
+    otherSymbol: str(flipped ? p.baseToken?.symbol : p.quoteToken?.symbol),
+    priceUsd: flipped ? (base != null && native ? base / native : null) : base,
+    priceInOther: flipped ? (native ? 1 / native : null) : native,
+    // DexScreener's % change and market cap are for the base token, so they only apply when it's ours.
+    change: flipped ? {} : win(p.priceChange),
+    volume: win(p.volume),
+    txns,
+    liquidityUsd: num(p.liquidity?.usd),
+    liquidityToken: num(flipped ? p.liquidity?.quote : p.liquidity?.base),
+    liquidityOther: num(flipped ? p.liquidity?.base : p.liquidity?.quote),
+    marketCap: flipped ? null : num(p.marketCap),
+    fdv: flipped ? null : num(p.fdv),
+    createdAt: num(p.pairCreatedAt),
+    pairCount: count,
+  };
+}
+
+const dexCache = new Map<string, { at: number; pair: DexPair | null }>();
+
+/** Live pair data from DexScreener's free API (about 300 calls a minute, no key). */
+export async function fetchDexPair(mint: string, force = false): Promise<DexPair | null> {
+  const id = toMarketMint(mint);
+  const hit = dexCache.get(id);
+  if (!force && hit && Date.now() - hit.at < 8_000) return hit.pair;
+  try {
+    const res = await fetchWithTimeout(`${DEX}/token-pairs/v1/solana/${id}`, 8000);
+    if (!res.ok) return hit?.pair ?? null;
+    const pair = parseDexPairs(await res.json(), id);
+    dexCache.set(id, { at: Date.now(), pair });
+    return pair;
+  } catch {
+    return hit?.pair ?? null;
+  }
+}
+
+// ---------- Recent trades (GeckoTerminal) ----------
+
+export interface Trade {
+  tx: string;
+  time: number; // ms
+  kind: 'buy' | 'sell';
+  usd: number | null;
+  tokenAmount: number | null;
+  priceUsd: number | null;
+  wallet?: string;
+}
+
+/** Parses GeckoTerminal's /pools/{pool}/trades, newest first, as buys and sells of this token. Exported for tests. */
+export function parseTrades(json: any, mint: string, limit = 30): Trade[] {
+  const list = json?.data;
+  if (!Array.isArray(list)) return [];
+  const id = toMarketMint(mint);
+  const out: Trade[] = [];
+  for (const item of list) {
+    const a = item?.attributes;
+    const tx = str(a?.tx_hash);
+    const time = a ? Date.parse(a.block_timestamp) : NaN;
+    if (!a || !tx || !Number.isFinite(time)) continue;
+    let kind: 'buy' | 'sell' | null = null;
+    let tokenAmount: number | null = null;
+    let priceUsd: number | null = null;
+    if (a.to_token_address === id) {
+      kind = 'buy';
+      tokenAmount = num(a.to_token_amount);
+      priceUsd = num(a.price_to_in_usd);
+    } else if (a.from_token_address === id) {
+      kind = 'sell';
+      tokenAmount = num(a.from_token_amount);
+      priceUsd = num(a.price_from_in_usd);
+    } else if (a.kind === 'buy' || a.kind === 'sell') {
+      kind = a.kind;
+    }
+    if (!kind) continue;
+    out.push({ tx, time, kind, usd: num(a.volume_in_usd), tokenAmount, priceUsd, wallet: str(a.tx_from_address) });
+  }
+  return out.sort((x, y) => y.time - x.time).slice(0, limit);
+}
+
+const tradeCache = new Map<string, { at: number; trades: Trade[] }>();
+
+export async function fetchTrades(mint: string, force = false, poolHint?: string | null): Promise<Trade[]> {
+  const id = toMarketMint(mint);
+  const hit = tradeCache.get(id);
+  if (!force && hit && Date.now() - hit.at < 10_000) return hit.trades;
+  try {
+    const pool = await findPool(id, poolHint);
+    if (!pool) return [];
+    const res = await fetchWithTimeout(`${GECKO}/pools/${pool}/trades`, 8000, geckoInit);
+    if (!res.ok) return hit?.trades ?? [];
+    const trades = parseTrades(await res.json(), id);
+    tradeCache.set(id, { at: Date.now(), trades });
+    return trades;
+  } catch {
+    return hit?.trades ?? [];
+  }
+}
+
+/** "12s", "4m", "3h", "2d" */
+export function formatAgo(ms: number, now = Date.now()): string {
+  const s = Math.max(0, Math.floor((now - ms) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86_400)}d`;
 }
 
 /** Percent change from the first to the last point. */

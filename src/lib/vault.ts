@@ -36,6 +36,7 @@ export interface Settings {
   contacts: Contact[];
   /** Tokens you starred to follow in Market (mainnet mint addresses). */
   watchlist: string[];
+  chartMode?: 'line' | 'candles';
 }
 
 export interface Contact {
