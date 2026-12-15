@@ -24,6 +24,12 @@ interface WalletCtx {
   jupiterKey: string | null;
   refreshTick: number;
   refresh: () => void;
+  /** True while balances are being watched live (wallet open and unlocked). */
+  live: boolean;
+  /** When the last live update arrived (ms), or 0. */
+  lastLiveUpdate: number;
+  /** Token accounts to watch for incoming coins, set by the balances hook. */
+  watchTokenAccounts: (addresses: string[]) => void;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
   setJupiterKey: (key: string) => Promise<void>;
   setupWallet: (secret: WalletSecret, pin: string, opts: { biometrics: boolean; backedUp: boolean }) => Promise<void>;
@@ -55,6 +61,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [jupiterKey, setJupiterKeyState] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [watched, setWatched] = useState('');
+  const [appActive, setAppActive] = useState(true);
+  const [lastLiveUpdate, setLastLiveUpdate] = useState(0);
   const [authReq, setAuthReq] = useState<{ reason: string; resolve: (ok: boolean) => void } | null>(null);
   const backgroundAt = useRef<number | null>(null);
   const settingsRef = useRef(settings);
@@ -70,6 +79,11 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
         setStatus('locked');
       } else setStatus('empty');
     })().catch(() => setStatus('empty'));
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => sub.remove();
   }, []);
 
   // Auto-lock when the app has been in the background long enough.
@@ -90,6 +104,42 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const network = NETWORKS[settings.network];
   const rpcUrl = settings.customRpc[settings.network] || network.defaultRpc;
   const connection = useMemo(() => makeConnection(rpcUrl), [rpcUrl]);
+
+  const live = status === 'ready' && !!publicKey && appActive;
+
+  const watchTokenAccounts = useCallback((addresses: string[]) => {
+    const next = [...new Set(addresses)].sort().join(',');
+    setWatched((cur) => (cur === next ? cur : next));
+  }, []);
+
+  // Live balances: listen for changes on the wallet and its token accounts, and refresh
+  // every 30 seconds as a fallback, only while the app is open and unlocked.
+  useEffect(() => {
+    if (!live || !publicKey) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setLastLiveUpdate(Date.now());
+        setRefreshTick((t) => t + 1);
+      }, 1200);
+    };
+    const ids: number[] = [];
+    const accounts = [publicKey, ...watched.split(',').filter(Boolean).map((a) => new PublicKey(a))];
+    for (const acc of accounts) {
+      try {
+        ids.push(connection.onAccountChange(acc, bump, { commitment: 'confirmed' }));
+      } catch {
+        // Some RPCs have no live updates; the 30 second refresh still runs.
+      }
+    }
+    const poll = setInterval(() => setRefreshTick((t) => t + 1), 30_000);
+    return () => {
+      if (timer) clearTimeout(timer);
+      clearInterval(poll);
+      for (const id of ids) connection.removeAccountChangeListener(id).catch(() => {});
+    };
+  }, [live, publicKey, connection, watched]);
 
   const updateSettings = useCallback(async (patch: Partial<Settings>) => {
     const next = { ...settingsRef.current, ...patch };
@@ -214,6 +264,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     jupiterKey,
     refreshTick,
     refresh: () => setRefreshTick((t) => t + 1),
+    live,
+    lastLiveUpdate,
+    watchTokenAccounts,
     updateSettings,
     setJupiterKey,
     setupWallet,

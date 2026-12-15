@@ -13,16 +13,17 @@ export interface TokenRow extends TokenInfo {
 const cache = new Map<string, TokenRow[]>();
 
 export function useBalances() {
-  const { connection, publicKey, settings, refreshTick } = useWallet();
+  const { connection, publicKey, settings, refreshTick, watchTokenAccounts } = useWallet();
   const key = `${settings.network}:${publicKey?.toBase58()}`;
   const [rows, setRows] = useState<TokenRow[] | null>(cache.get(key) ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  // silent: a background refresh (live update or timer) that shouldn't show a spinner.
+  const load = useCallback(async (silent = false) => {
     if (!publicKey) return;
-    setLoading(true);
-    setError(null);
+    if (!silent) setLoading(true);
+    if (!silent) setError(null);
     try {
       const b = await fetchBalances(connection, publicKey);
       const list: TokenRow[] = [{ ...SOL_INFO, amount: b.lamports }];
@@ -78,17 +79,20 @@ export function useBalances() {
       list.sort((a, b) => rank(a) - rank(b));
       cache.set(key, list);
       setRows(list);
+      watchTokenAccounts(list.flatMap((r) => (r.holding ? [r.holding.tokenAccount] : [])));
+      setError(null);
     } catch (e) {
-      setError(friendlyError(e));
+      if (!silent || !cache.get(key)) setError(friendlyError(e));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [connection, publicKey, settings.network, settings.customTokens, key]);
+  }, [connection, publicKey, settings.network, settings.customTokens, key, watchTokenAccounts]);
 
   useEffect(() => {
     setRows(cache.get(key) ?? null);
-    load();
+    load(cache.has(key));
   }, [load, refreshTick, key]);
 
-  return { rows, loading, error, reload: load };
+  const reload = useCallback(() => load(false), [load]);
+  return { rows, loading, error, reload };
 }

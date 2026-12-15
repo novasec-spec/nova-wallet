@@ -22,6 +22,9 @@ Your keys are made and kept on your phone. There is no server: the app talks str
 - **Market tab** (new in 1.2): prices and 24-hour change for your tokens and popular Solana tokens. Paste any token address to open it and buy it.
 - **Get SOL back** (new in 1.2): Settings finds token accounts you've emptied and closes them, returning the ~0.002 SOL deposit each one holds. Your own tokens are left alone.
 - **Ask for an amount** (new in 1.2): Receive can show a Solana Pay QR code and link for a set amount of SOL or any token, which most wallets fill in when they scan it.
+- **Live token pages** (new in 1.3): tap any token for a live price chart (1H, 1D, 1W, 1M, 1Y; drag your finger along it to read any point), market cap, FDV, liquidity, 24h volume, holders, circulating and total supply, how long it has traded, buys and sells and traders over 5m/1h/6h/24h, safety checks (verified, mint and freeze authority, top 10 holders' share, organic score), and its website, X and Telegram links. Price and stats refresh every 15 seconds and the chart every minute while the page is open. Data comes from Jupiter's token API, with GeckoTerminal for price history and as a backup.
+- **Live balances** (new in 1.3): while the wallet is open and unlocked it listens for changes to your address and token accounts and updates within a second or two of coins arriving, with a 30-second refresh as a backup. A green "Live" pill shows on the balance card.
+- **Search, trending and watchlist** (new in 1.3): the Market tab searches every Solana token by name or symbol (verified ones first), shows the top 20 trending tokens over 1h, 6h or 24h, and a watchlist of tokens you star on their page.
 - **Networks**: Devnet (the default, with a free test-SOL airdrop button), Testnet and Mainnet, plus your own RPC URL per network. Since 1.2 there are no extra "real money" banners on Mainnet; every send and swap still shows a review screen and asks for your PIN or fingerprint before it signs.
 
 ## How your keys are kept safe
@@ -122,7 +125,8 @@ The default RPC URLs are Solana's public ones. They're rate-limited and the Main
 - address derivation checked against the `ed25519-hd-key` library and the SLIP-0010 test vector, for 12 and 24 words and several account numbers;
 - phrase and private-key import, including refusing a tampered key;
 - amount parsing and formatting, PIN rules, address and QR parsing;
-- the real send and swap-check code running against [LiteSVM](https://github.com/LiteSVM/litesvm), a local Solana runtime: SOL sends, the rent minimum for new addresses, SPL Token and Token-2022 sends that open the receiver's token account, refusing a token account for a different token, and refusing a swap transaction that isn't yours.
+- the real send and swap-check code running against [LiteSVM](https://github.com/LiteSVM/litesvm), a local Solana runtime: SOL sends, the rent minimum for new addresses, SPL Token and Token-2022 sends that open the receiver's token account, refusing a token account for a different token, and refusing a swap transaction that isn't yours;
+- market data parsing with saved samples of Jupiter and GeckoTerminal replies: stats, links (only https is kept), price history order, picking the biggest pool, search order and number formatting. The live APIs themselves are only reached from the app.
 
 ## Project layout
 
@@ -130,11 +134,11 @@ The default RPC URLs are Solana's public ones. They're rate-limited and the Main
 index.ts                 entry: loads polyfills, then expo-router
 src/app/                 screens (expo-router file routes)
   onboarding/            welcome, create, verify, import, PIN
-  (tabs)/                wallet, activity, settings
-  send, receive, swap, scan, backup, add-token, change-pin
-src/lib/                 keys, amounts, PIN, secure vault, Solana, Jupiter, tokens, networks
-src/state/               wallet context (lock, sign, settings), balances
-src/components/          UI pieces, PIN pad, lock screen, token picker
+  (tabs)/                wallet, market, activity, settings
+  send, receive, swap, scan, backup, add-token, change-pin, token, cleanup
+src/lib/                 keys, amounts, PIN, secure vault, Solana, Jupiter, tokens, networks, market data
+src/state/               wallet context (lock, sign, settings, live updates), balances, prices
+src/components/          UI pieces, PIN pad, lock screen, token picker, price chart
 tests/                   offline tests
 scripts/                 release signing helper for CI
 ```

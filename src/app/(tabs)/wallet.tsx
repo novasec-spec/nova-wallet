@@ -19,7 +19,7 @@ import { formatChange, formatUsd, usdValue } from '../../lib/prices';
 
 export default function WalletHome() {
   const navigation = useNavigation();
-  const { publicKey, network, settings, connection, refresh, updateSettings } = useWallet();
+  const { publicKey, network, settings, connection, refresh, updateSettings, live } = useWallet();
   const { rows, loading, error, reload } = useBalances();
   const prices = usePrices((rows ?? []).map((r) => r.mint));
   const [airdropping, setAirdropping] = useState(false);
@@ -112,6 +112,12 @@ export default function WalletHome() {
             <GlassPill>
               <Ionicons name={totals.change >= 0 ? 'trending-up' : 'trending-down'} size={14} color="#fff" />
               <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{formatChange(totals.change)} today</Text>
+            </GlassPill>
+          )}
+          {live && (
+            <GlassPill>
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#4ADE80' }} />
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>Live</Text>
             </GlassPill>
           )}
           {!network.isMainnet && (

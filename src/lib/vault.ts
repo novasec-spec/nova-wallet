@@ -34,6 +34,8 @@ export interface Settings {
   hideBalances: boolean;
   /** Saved people and places to send to. Addresses are the same on every network. */
   contacts: Contact[];
+  /** Tokens you starred to follow in Market (mainnet mint addresses). */
+  watchlist: string[];
 }
 
 export interface Contact {
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backedUp: false,
   hideBalances: false,
   contacts: [],
+  watchlist: [],
 };
 
 async function getJson<T>(key: string): Promise<T | null> {
